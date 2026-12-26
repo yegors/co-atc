@@ -492,19 +492,19 @@ class ATCChat {
                     // Log session update events with full payload
                     console.log('[ATC-Chat] Session update received:', message);
                     break;
-                case 'response.audio.delta':
+                case 'response.output_audio.delta':
                     // OpenAI realtime API audio response
                     if (message.delta) {
                         console.log('[ATC-Chat] Received audio delta, length:', message.delta.length);
                         this.queueAudioData(message.delta);
                     }
                     break;
-                case 'response.audio.done':
+                case 'response.output_audio.done':
                     // Audio response complete
                     console.log('[ATC-Chat] Audio response complete, queue length:', this.audioQueue.length);
                     this.playQueuedAudio();
                     break;
-                case 'response.text.delta':
+                case 'response.output_text.delta':
                     // Accumulate AI response text for logging
                     if (!this.currentAIResponse) {
                         this.currentAIResponse = '';
@@ -513,7 +513,7 @@ class ATCChat {
                         this.currentAIResponse += message.delta;
                     }
                     break;
-                case 'response.text.done':
+                case 'response.output_text.done':
                     // Log complete AI response
                     if (this.currentAIResponse) {
                         console.log('[ATC-Chat] Chat - AI-ATC:', this.currentAIResponse);
@@ -521,7 +521,7 @@ class ATCChat {
                         this.currentAIResponse = null;
                     }
                     break;
-                case 'response.audio_transcript.delta':
+                case 'response.output_audio_transcript.delta':
                     // Accumulate AI audio transcript for logging (alternative text source)
                     if (!this.currentAITranscript) {
                         this.currentAITranscript = '';
@@ -530,7 +530,7 @@ class ATCChat {
                         this.currentAITranscript += message.delta;
                     }
                     break;
-                case 'response.audio_transcript.done':
+                case 'response.output_audio_transcript.done':
                     // Log complete AI audio transcript
                     if (this.currentAITranscript) {
                         console.log('[ATC-Chat] Chat - AI-ATC:', this.currentAITranscript);
@@ -548,7 +548,7 @@ class ATCChat {
                         this.addTranscript('PILOT', message.transcript);
                     }
                     break;
-                case 'conversation.item.created':
+                case 'conversation.item.added':
                     console.log('[ATC-Chat] AI response started');
                     this.showStatusIndicator('processing', 'AI Responding...');
                     
@@ -746,7 +746,7 @@ class ATCChat {
                 this.websocket.send(JSON.stringify({
                     type: 'response.create',
                     response: {
-                        modalities: ['text', 'audio']
+                        output_modalities: ['audio']
                         // Removed instructions to allow session-level instructions to take effect
                     }
                 }));

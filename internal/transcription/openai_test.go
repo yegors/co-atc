@@ -5,14 +5,11 @@ import (
 	"testing"
 )
 
-func TestParseTranscriptionSessionResponseUsesTopLevelID(t *testing.T) {
+func TestParseTranscriptionSessionResponseUsesSessionID(t *testing.T) {
 	body := []byte(`{
-		"object": "realtime.transcription_session",
-		"id": "sess_test123",
-		"client_secret": {
-			"value": "ek_test_secret",
-			"expires_at": 1777749999
-		}
+		"value": "ek_test_secret",
+		"expires_at": 1777749999,
+		"session": {"type": "transcription", "id": "sess_test123"}
 	}`)
 
 	sessionID, clientSecret, err := parseTranscriptionSessionResponse(body)
@@ -30,8 +27,8 @@ func TestParseTranscriptionSessionResponseUsesTopLevelID(t *testing.T) {
 
 func TestParseTranscriptionSessionResponseRejectsMissingID(t *testing.T) {
 	body := []byte(`{
-		"object": "realtime.transcription_session",
-		"client_secret": {"value": "ek_test_secret"}
+		"value": "ek_test_secret",
+		"session": {"type": "transcription"}
 	}`)
 
 	_, _, err := parseTranscriptionSessionResponse(body)

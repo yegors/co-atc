@@ -365,7 +365,6 @@ func (h *ATCChatHandlers) connectToOpenAI(ctx context.Context, session *atcchat.
 		url = fmt.Sprintf("wss://api.openai.com/v1/realtime?model=%s", model)
 		headers = http.Header{}
 		headers.Set("Authorization", "Bearer "+session.ClientSecret)
-		headers.Set("OpenAI-Beta", "realtime=v1")
 
 		h.logger.Info("Connecting to OpenAI realtime API using session credentials",
 			logger.String("session_id", session.ID),
@@ -377,7 +376,6 @@ func (h *ATCChatHandlers) connectToOpenAI(ctx context.Context, session *atcchat.
 		url = "wss://api.openai.com/v1/realtime?model=" + model
 		headers = http.Header{}
 		headers.Set("Authorization", "Bearer "+config.OpenAIAPIKey)
-		headers.Set("OpenAI-Beta", "realtime=v1")
 
 		h.logger.Warn("No OpenAI session found, using direct WebSocket connection",
 			logger.String("session_id", session.ID),
@@ -430,41 +428,20 @@ func (h *ATCChatHandlers) sendSessionUpdate(conn *SafeWebSocketConn, session *at
 	// Get config for session parameters
 	config := h.service.GetConfig()
 
-	sessionData := map[string]interface{}{
-		"modalities":                 []string{"text", "audio"},
-		"instructions":               systemPrompt,
-		"voice":                      config.Voice,
-		"input_audio_format":         config.InputAudioFormat,
-		"output_audio_format":        config.OutputAudioFormat,
-		"temperature":                config.Temperature,
-		"max_response_output_tokens": config.MaxResponseTokens,
-		"tool_choice":                "auto",
-		"tools":                      []interface{}{},
-	}
-
-	// Add turn detection only if not disabled
-	if config.TurnDetectionType != "" && config.TurnDetectionType != "none" {
-		sessionData["turn_detection"] = map[string]interface{}{
-			"type":                config.TurnDetectionType,
-			"threshold":           config.VADThreshold,
-			"prefix_padding_ms":   300,
-			"silence_duration_ms": config.SilenceDurationMs,
-			"create_response":     true,
-			"interrupt_response":  true,
-		}
-	} else {
-		// Explicitly set to null to disable turn detection
-		sessionData["turn_detection"] = nil
-	}
+	sessionData := atcchat.BuildRealtimeSession(atcchat.RealtimeSessionParams{
+		Instructions:      systemPrompt,
+		Voice:             config.Voice,
+		InputAudioFormat:  config.InputAudioFormat,
+		OutputAudioFormat: config.OutputAudioFormat,
+		MaxOutputTokens:   config.MaxResponseTokens,
+		TurnDetectionType: config.TurnDetectionType,
+		VADThreshold:      config.VADThreshold,
+		SilenceDurationMs: config.SilenceDurationMs,
+	})
 
 	sessionUpdate := map[string]interface{}{
 		"type":    "session.update",
 		"session": sessionData,
-	}
-
-	// Add input audio transcription
-	sessionData["input_audio_transcription"] = map[string]interface{}{
-		"model": "whisper-1",
 	}
 
 	updateData, err := json.Marshal(sessionUpdate)
@@ -476,8 +453,7 @@ func (h *ATCChatHandlers) sendSessionUpdate(conn *SafeWebSocketConn, session *at
 		logger.String("session_id", session.ID),
 		logger.Int("prompt_length", len(systemPrompt)),
 		logger.String("prompt_preview", systemPrompt[:min(200, len(systemPrompt))]),
-		logger.String("voice", config.Voice),
-		logger.Float64("temperature", config.Temperature))
+		logger.String("voice", config.Voice))
 
 	// Log the full session update for debugging
 	h.logger.Debug("Full session.update payload",

@@ -360,6 +360,7 @@ func (s *Service) sendSystemPromptUpdate(sessionID string) error {
 	sessionUpdate := map[string]interface{}{
 		"type": "session.update",
 		"session": map[string]interface{}{
+			"type":         "realtime",
 			"instructions": promptWithVars.Prompt,
 		},
 	}
@@ -399,6 +400,7 @@ func (s *Service) UpdateSessionContextOnDemand(sessionID string) error {
 	sessionUpdate := map[string]interface{}{
 		"type": "session.update",
 		"session": map[string]interface{}{
+			"type":         "realtime",
 			"instructions": systemPrompt,
 		},
 	}
