@@ -63,7 +63,7 @@ func (c *OpenAIClient) CreateSession(ctx context.Context, config Config) (string
 		logger.String("model", c.model),
 		logger.String("language", config.Language),
 		logger.String("noise_reduction", config.NoiseReduction))
-	// Build request body using flat fields (the creation endpoint uses this format)
+	// Session settings for the /realtime/client_secrets endpoint
 	type InputAudioNoiseReduction struct {
 		Type string `json:"type"`
 	}
@@ -81,17 +81,36 @@ func (c *OpenAIClient) CreateSession(ctx context.Context, config Config) (string
 		Threshold         *float64 `json:"threshold,omitempty"`
 	}
 
-	type TranscriptionSessionRequest struct {
-		InputAudioFormat         string                    `json:"input_audio_format"`
-		InputAudioTranscription  *InputAudioTranscription  `json:"input_audio_transcription"`
-		InputAudioNoiseReduction *InputAudioNoiseReduction `json:"input_audio_noise_reduction,omitempty"`
-		TurnDetection            *TurnDetection            `json:"turn_detection,omitempty"`
+	type AudioFormat struct {
+		Type string `json:"type"`
+		Rate int    `json:"rate"`
+	}
+
+	type AudioInput struct {
+		Format         AudioFormat               `json:"format"`
+		Transcription  *InputAudioTranscription  `json:"transcription"`
+		NoiseReduction *InputAudioNoiseReduction `json:"noise_reduction,omitempty"`
+		TurnDetection  *TurnDetection            `json:"turn_detection,omitempty"`
+	}
+
+	type Audio struct {
+		Input AudioInput `json:"input"`
+	}
+
+	type Session struct {
+		Type  string `json:"type"`
+		Audio Audio  `json:"audio"`
+	}
+
+	type ClientSecretRequest struct {
+		Session Session `json:"session"`
 	}
 
 	// Create the request body
-	reqBody := TranscriptionSessionRequest{
-		InputAudioFormat: "pcm16",
-		InputAudioTranscription: &InputAudioTranscription{
+	input := AudioInput{
+		// The API only supports 24 kHz for PCM
+		Format: AudioFormat{Type: "audio/pcm", Rate: 24000},
+		Transcription: &InputAudioTranscription{
 			Model:    c.model,
 			Language: config.Language,
 			Prompt:   config.Prompt,
@@ -100,7 +119,7 @@ func (c *OpenAIClient) CreateSession(ctx context.Context, config Config) (string
 
 	// Add noise reduction if specified (omit for "none" or empty — API requires null to disable)
 	if config.NoiseReduction != "" && config.NoiseReduction != "none" {
-		reqBody.InputAudioNoiseReduction = &InputAudioNoiseReduction{
+		input.NoiseReduction = &InputAudioNoiseReduction{
 			Type: config.NoiseReduction,
 		}
 	}
@@ -111,32 +130,34 @@ func (c *OpenAIClient) CreateSession(ctx context.Context, config Config) (string
 		silenceDurationMs := config.SilenceDurationMs
 		threshold := config.VADThreshold
 
-		reqBody.TurnDetection = &TurnDetection{
+		input.TurnDetection = &TurnDetection{
 			Type: config.TurnDetectionType,
 		}
 
 		// Only add non-zero values
 		if prefixPaddingMs > 0 {
-			reqBody.TurnDetection.PrefixPaddingMs = &prefixPaddingMs
+			input.TurnDetection.PrefixPaddingMs = &prefixPaddingMs
 		}
 
 		if silenceDurationMs > 0 {
-			reqBody.TurnDetection.SilenceDurationMs = &silenceDurationMs
+			input.TurnDetection.SilenceDurationMs = &silenceDurationMs
 		}
 
 		if threshold > 0 {
-			reqBody.TurnDetection.Threshold = &threshold
+			input.TurnDetection.Threshold = &threshold
 		}
 	}
 
 	// Marshal request body to JSON
-	jsonData, err := json.Marshal(reqBody)
+	jsonData, err := json.Marshal(ClientSecretRequest{
+		Session: Session{Type: "transcription", Audio: Audio{Input: input}},
+	})
 	if err != nil {
 		return "", "", fmt.Errorf("failed to marshal request body: %w", err)
 	}
 
 	// Create request
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/realtime/transcription_sessions", bytes.NewBuffer(jsonData))
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/realtime/client_secrets", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return "", "", fmt.Errorf("failed to create request: %w", err)
 	}
@@ -144,7 +165,6 @@ func (c *OpenAIClient) CreateSession(ctx context.Context, config Config) (string
 	// Set headers
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.apiKey))
-	req.Header.Set("openai-beta", "realtime=v1")
 
 	// Execute request
 	resp, err := c.httpClient.Do(req)
@@ -165,10 +185,6 @@ func (c *OpenAIClient) CreateSession(ctx context.Context, config Config) (string
 		return "", "", fmt.Errorf("failed to read response body: %w", err)
 	}
 
-	// Log the response body
-	c.logger.Debug("OpenAI API response",
-		logger.String("response", string(bodyBytes)))
-
 	sessionID, clientSecret, err := parseTranscriptionSessionResponse(bodyBytes)
 	if err != nil {
 		return "", "", err
@@ -188,25 +204,24 @@ func (c *OpenAIClient) CreateSession(ctx context.Context, config Config) (string
 
 func parseTranscriptionSessionResponse(bodyBytes []byte) (string, string, error) {
 	var result struct {
-		SessionID    string `json:"id"`
-		ClientSecret struct {
-			Value     string `json:"value"`
-			ExpiresAt int64  `json:"expires_at"`
-		} `json:"client_secret"`
+		Value   string `json:"value"`
+		Session struct {
+			ID string `json:"id"`
+		} `json:"session"`
 	}
 
 	if err := json.Unmarshal(bodyBytes, &result); err != nil {
 		return "", "", fmt.Errorf("failed to parse response: %w", err)
 	}
 
-	if result.SessionID == "" {
+	if result.Session.ID == "" {
 		return "", "", fmt.Errorf("failed to parse response: missing session id")
 	}
-	if result.ClientSecret.Value == "" {
+	if result.Value == "" {
 		return "", "", fmt.Errorf("failed to parse response: missing client secret")
 	}
 
-	return result.SessionID, result.ClientSecret.Value, nil
+	return result.Session.ID, result.Value, nil
 }
 
 func realtimeTranscriptionWebSocketURL() string {
@@ -236,7 +251,6 @@ func (c *OpenAIClient) ConnectWebSocket(ctx context.Context, sessionID, clientSe
 	// Set headers
 	headers := http.Header{}
 	headers.Set("Authorization", fmt.Sprintf("Bearer %s", clientSecret))
-	headers.Set("openai-beta", "realtime=v1")
 
 	// Connect to WebSocket with retry logic
 	var conn *websocket.Conn

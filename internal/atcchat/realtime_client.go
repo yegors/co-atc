@@ -37,39 +37,13 @@ func NewRealtimeClient(apiKey string, config SessionConfig, logger *logger.Logge
 	}
 }
 
-// SessionRequest represents the request to create a realtime session
-type SessionRequest struct {
-	InputAudioFormat         string                `json:"input_audio_format"`
-	OutputAudioFormat        string                `json:"output_audio_format"`
-	Instructions             string                `json:"instructions"`
-	MaxResponseTokens        int                   `json:"max_response_output_tokens"`
-	Modalities               []string              `json:"modalities"`
-	Model                    string                `json:"model"`
-	Temperature              float64               `json:"temperature"`
-	Voice                    string                `json:"voice"`
-	TurnDetection            *TurnDetectionConfig  `json:"turn_detection,omitempty"`
-	InputAudioNoiseReduction *NoiseReductionConfig `json:"input_audio_noise_reduction,omitempty"`
-}
-
-// TurnDetectionConfig represents turn detection configuration
-type TurnDetectionConfig struct {
-	Type              string   `json:"type"`
-	Threshold         *float64 `json:"threshold,omitempty"`
-	SilenceDurationMs *int     `json:"silence_duration_ms,omitempty"`
-}
-
-// NoiseReductionConfig represents noise reduction configuration
-type NoiseReductionConfig struct {
-	Type string `json:"type"`
-}
-
 // SessionResponse represents the response from creating a realtime session
 type SessionResponse struct {
-	ID           string `json:"id"`
-	ClientSecret struct {
-		Value     string `json:"value"`
-		ExpiresAt int64  `json:"expires_at"`
-	} `json:"client_secret"`
+	Value     string `json:"value"`
+	ExpiresAt int64  `json:"expires_at"`
+	Session   struct {
+		ID string `json:"id"`
+	} `json:"session"`
 }
 
 // CreateSession creates a new realtime session with OpenAI
@@ -83,48 +57,19 @@ func (rc *RealtimeClient) CreateSession(ctx context.Context, systemPrompt string
 		logger.String("model", rc.config.Model),
 		logger.String("voice", rc.config.Voice))
 
-	// Create the session request with required parameters
-	sessionReq := SessionRequest{
-		Model:             rc.config.Model,
-		Instructions:      systemPrompt,
-		Voice:             rc.config.Voice,
-		Modalities:        []string{"text", "audio"},
-		InputAudioFormat:  rc.config.InputAudioFormat,
-		OutputAudioFormat: rc.config.OutputAudioFormat,
+	sessionReq := map[string]interface{}{
+		"session": BuildRealtimeSession(RealtimeSessionParams{
+			Model:             rc.config.Model,
+			Instructions:      systemPrompt,
+			Voice:             rc.config.Voice,
+			InputAudioFormat:  rc.config.InputAudioFormat,
+			OutputAudioFormat: rc.config.OutputAudioFormat,
+			MaxOutputTokens:   rc.config.MaxResponseTokens,
+			TurnDetectionType: rc.config.TurnDetectionType,
+			VADThreshold:      rc.config.VADThreshold,
+			SilenceDurationMs: rc.config.SilenceDurationMs,
+		}),
 	}
-
-	// Add optional parameters if configured
-	if rc.config.MaxResponseTokens > 0 {
-		sessionReq.MaxResponseTokens = rc.config.MaxResponseTokens
-	}
-
-	// OpenAI realtime API requires temperature >= 0.6
-	if rc.config.Temperature >= 0.6 {
-		sessionReq.Temperature = rc.config.Temperature
-	} else {
-		// Use default temperature of 0.8 if not configured or below minimum
-		sessionReq.Temperature = 0.8
-	}
-
-	// Add turn detection based on configuration
-	// If TurnDetectionType is empty or "none", omit turn_detection entirely (turn off)
-	// Otherwise, configure with the specified type
-	if rc.config.TurnDetectionType != "" && rc.config.TurnDetectionType != "none" {
-		turnDetection := &TurnDetectionConfig{
-			Type: rc.config.TurnDetectionType,
-		}
-
-		if rc.config.VADThreshold > 0 {
-			turnDetection.Threshold = &rc.config.VADThreshold
-		}
-
-		if rc.config.SilenceDurationMs > 0 {
-			turnDetection.SilenceDurationMs = &rc.config.SilenceDurationMs
-		}
-
-		sessionReq.TurnDetection = turnDetection
-	}
-	// If empty or "none", leave TurnDetection as nil (omitted from JSON)
 
 	// Marshal request to JSON
 	jsonData, err := json.Marshal(sessionReq)
@@ -134,15 +79,14 @@ func (rc *RealtimeClient) CreateSession(ctx context.Context, systemPrompt string
 
 	// Log the full request payload
 	rc.logger.Info("=== OpenAI Session Creation Request ===")
-	rc.logger.Info("Request URL: https://api.openai.com/v1/realtime/sessions")
+	rc.logger.Info("Request URL: https://api.openai.com/v1/realtime/client_secrets")
 	rc.logger.Info("Request Headers:",
 		logger.String("Content-Type", "application/json"),
-		logger.String("Authorization", "Bearer [REDACTED]"),
-		logger.String("OpenAI-Beta", "realtime=v1"))
+		logger.String("Authorization", "Bearer [REDACTED]"))
 	rc.logger.Info("Request Payload:", logger.String("json", string(jsonData)))
 
 	// Create HTTP request
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/realtime/sessions", bytes.NewBuffer(jsonData))
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/realtime/client_secrets", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create HTTP request: %w", err)
 	}
@@ -150,7 +94,6 @@ func (rc *RealtimeClient) CreateSession(ctx context.Context, systemPrompt string
 	// Set headers
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", rc.apiKey))
-	req.Header.Set("OpenAI-Beta", "realtime=v1")
 
 	// Execute request
 	resp, err := rc.httpClient.Do(req)
@@ -208,10 +151,10 @@ func (rc *RealtimeClient) CreateSession(ctx context.Context, systemPrompt string
 	// Create our session object
 	chatSession := &ChatSession{
 		ID:              generateSessionID(),
-		OpenAISessionID: sessionResp.ID,
-		ClientSecret:    sessionResp.ClientSecret.Value,
+		OpenAISessionID: sessionResp.Session.ID,
+		ClientSecret:    sessionResp.Value,
 		CreatedAt:       time.Now().UTC(),
-		ExpiresAt:       time.Unix(sessionResp.ClientSecret.ExpiresAt, 0),
+		ExpiresAt:       time.Unix(sessionResp.ExpiresAt, 0),
 		Active:          true,
 		LastActivity:    time.Now().UTC(),
 	}
