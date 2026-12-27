@@ -62,9 +62,17 @@ func openRTLSDR(info Info) (Device, error) {
 
 func (d *rtlsdr) Info() Info { return d.info }
 
+// blogV4 tells the RTL-SDR Blog V4 by its USB name. It needs its own handling:
+// see r820t.go.
+func (d *rtlsdr) blogV4() bool { return d.info.Name == "Blog V4" }
+
 func (d *rtlsdr) Caps() Caps {
+	low := uint64(24e6)
+	if d.blogV4() {
+		low = 500e3
+	}
 	return Caps{
-		MinFreq: 24e6, MaxFreq: 1766e6,
+		MinFreq: low, MaxFreq: 1766e6,
 		Rates: []uint32{960000, 1200000, 1440000, 1600000, 1800000, 1920000, 2400000},
 		Gains: []Gain{
 			{Name: "lna", Min: 0, Max: 15, Step: 1, Default: 11},
@@ -177,7 +185,10 @@ func (d *rtlsdr) init() error {
 			return fmt.Errorf("rtl2832u start-up: %w", err)
 		}
 	}
-	d.tuner = &r820t{bus: d}
+	d.tuner = &r820t{bus: d, addr: r820tAddr}
+	if d.blogV4() {
+		d.tuner.addr, d.tuner.v4 = r828dAddr, true
+	}
 	if err := d.i2c(d.tuner.init); err != nil {
 		return err
 	}
@@ -255,7 +266,12 @@ func (d *rtlsdr) SetGain(name string, v int) error {
 }
 
 func (d *rtlsdr) SetBiasTee(on bool) error {
-	// GPIO 0 drives antenna power on dongles that have it.
+	return d.gpio(0, on) // drives antenna power on dongles that have it
+}
+
+// gpio makes a pin of the chip an output and sets it.
+func (d *rtlsdr) gpio(pin uint, on bool) error {
+	bit := byte(1) << pin
 	for _, r := range []struct {
 		addr uint16
 		set  bool
@@ -264,9 +280,9 @@ func (d *rtlsdr) SetBiasTee(on bool) error {
 		if err != nil {
 			return err
 		}
-		v &^= 1
+		v &^= bit
 		if r.set {
-			v |= 1
+			v |= bit
 		}
 		if err := d.write(rtlBlockSys, r.addr, uint16(v), 1); err != nil {
 			return err

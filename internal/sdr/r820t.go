@@ -1,6 +1,6 @@
 package sdr
 
-// Rafael Micro R820T/R820T2/R860 tuner.
+// Rafael Micro R820T/R820T2/R860 tuner, and the R828D of the RTL-SDR Blog V4.
 //
 // Register meanings come from the public R820T register description and from
 // studying the tuner code in osmocom rtl-sdr (GPL-2.0+), which descends from
@@ -9,6 +9,10 @@ package sdr
 // using the PLL at 56 MHz, reads come back bit-reversed, the PLL needs more
 // VCO current if it does not lock, and the high-pass corner is what allows
 // narrow, off-centre IF filters. No code was copied.
+//
+// The Blog V4 joins three filtered paths to the R828D's three inputs and lifts
+// everything below 28.8 MHz by that much. How its inputs and traps are switched
+// was learned from the maker's driver (github.com/rtlsdrblog/rtl-sdr-blog).
 
 import (
 	"errors"
@@ -18,6 +22,7 @@ import (
 
 const (
 	r820tAddr  = 0x34
+	r828dAddr  = 0x74
 	r820tFirst = 0x05 // first writable register
 	r820tCount = 27
 )
@@ -25,10 +30,13 @@ const (
 type i2cBus interface {
 	i2cWrite(addr uint8, b []byte) error
 	i2cRead(addr uint8, b []byte) error
+	gpio(pin uint, on bool) error
 }
 
 type r820t struct {
 	bus  i2cBus
+	addr uint8
+	v4   bool             // RTL-SDR Blog V4
 	regs [r820tCount]byte // what the chip currently holds
 	ifHz uint32
 }
@@ -88,7 +96,7 @@ func (t *r820t) init() error {
 	// Write everything once, in messages the I2C bridge can carry.
 	for i := 0; i < r820tCount; i += 7 {
 		n := min(7, r820tCount-i)
-		if err := t.bus.i2cWrite(r820tAddr, append([]byte{byte(r820tFirst + i)}, r820tStart[i:i+n]...)); err != nil {
+		if err := t.bus.i2cWrite(t.addr, append([]byte{byte(r820tFirst + i)}, r820tStart[i:i+n]...)); err != nil {
 			return fmt.Errorf("tuner start-up: %w", err)
 		}
 	}
@@ -138,7 +146,7 @@ func (t *r820t) apply(fields ...field) error {
 		if v == *cur {
 			continue
 		}
-		if err := t.bus.i2cWrite(r820tAddr, []byte{f.reg, v}); err != nil {
+		if err := t.bus.i2cWrite(t.addr, []byte{f.reg, v}); err != nil {
 			return fmt.Errorf("tuner register %#02x: %w", f.reg, err)
 		}
 		*cur = v
@@ -147,11 +155,11 @@ func (t *r820t) apply(fields ...field) error {
 }
 
 func (t *r820t) status(n int) ([]byte, error) {
-	if err := t.bus.i2cWrite(r820tAddr, []byte{0}); err != nil {
+	if err := t.bus.i2cWrite(t.addr, []byte{0}); err != nil {
 		return nil, fmt.Errorf("tuner not responding: %w", err)
 	}
 	b := make([]byte, n)
-	if err := t.bus.i2cRead(r820tAddr, b); err != nil {
+	if err := t.bus.i2cRead(t.addr, b); err != nil {
 		return nil, fmt.Errorf("tuner not responding: %w", err)
 	}
 	for i := range b {
@@ -161,7 +169,11 @@ func (t *r820t) status(n int) ([]byte, error) {
 }
 
 func (t *r820t) setFreq(hz uint64) error {
-	lo := uint32(hz) + t.ifHz
+	rf := uint32(hz)
+	if t.v4 && rf < rtlXtal {
+		rf += rtlXtal // the dongle's own converter
+	}
+	lo := rf + t.ifHz
 	b := r820tBands[0]
 	for _, c := range r820tBands {
 		if lo/1000000 >= c.fromMHz {
@@ -172,10 +184,40 @@ func (t *r820t) setFreq(hz uint64) error {
 	if b.lowBand {
 		drain = 0x08
 	}
+	if t.v4 {
+		var err error
+		if b.band, b.mux, drain, err = t.v4Path(uint32(hz), b.band, b.mux); err != nil {
+			return err
+		}
+	}
 	if err := t.apply(field{0x17, drain, 0x08}, field{0x1a, b.mux, 0xc3}, field{0x1b, b.band, 0xff}, field{0x10, 0, 0x0b}); err != nil {
 		return err
 	}
 	return t.setPLL(lo)
+}
+
+// v4Path connects the V4's input for this frequency and returns the tracking
+// filter and drain settings to use. The drain output works the broadcast
+// traps there: on, except when listening inside one of the trapped bands.
+func (t *r820t) v4Path(hz uint32, band, mux byte) (byte, byte, byte, error) {
+	hf, uhf := hz < rtlXtal, hz >= 250e6
+	in5, in6 := byte(0x60), byte(0) // cable 1: 28.8-250 MHz
+	switch {
+	case hf:
+		in5, in6 = 0x20, 0x08 // cable 2, behind the converter
+		band, mux = 0, 0x40   // the tracking filter would only cost signal
+	case uhf:
+		in5 = 0 // air input
+	}
+	traps := byte(0x08)
+	if hz <= 2.2e6 || hz >= 85e6 && hz <= 112e6 || hz >= 172e6 && hz <= 242e6 {
+		traps = 0
+	}
+	err := t.apply(field{0x05, in5, 0x60}, field{0x06, in6, 0x08})
+	if err == nil {
+		err = t.bus.gpio(5, !hf) // converter switch, on later batches
+	}
+	return band, mux, traps, err
 }
 
 // setPLL tunes the local oscillator. The VCO runs at 1.77-3.54 GHz and is
@@ -196,10 +238,14 @@ func (t *r820t) setPLL(lo uint32) error {
 	}
 	// The chip reports which half of its VCO range is active, and the
 	// divider setting has to follow.
+	mid := byte(2)
+	if t.addr == r828dAddr {
+		mid = 1
+	}
 	switch tune := st[4] >> 4 & 3; {
-	case tune > 2:
+	case tune > mid:
 		exp--
-	case tune < 2:
+	case tune < mid:
 		exp++
 	}
 	ratio := (uint64(lo)*div*65536 + rtlXtal) / (2 * rtlXtal)
