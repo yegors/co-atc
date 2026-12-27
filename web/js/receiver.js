@@ -238,7 +238,8 @@ function drawDial() {
   const beacon = adsb(r), hz = beacon ? 1090e6 : d.freq, s = String(hz).padStart(10, '0'), box = $('rx-radio'), key = badge(r).outerHTML + title(r);
   let lead = true;
   if (box.key !== key) { box.key = key; box.replaceChildren(badge(r), title(r)); }
-  $('rx').classList.toggle('adsb', beacon); $('rx').classList.toggle('dark', !running(r));
+  for (const n of [$('rx'), $('desk')]) { n.classList.toggle('adsb', beacon); n.classList.toggle('dark', !running(r)); }
+  text($('s-of'), `${mhz(hz)} MHz`);
   $('digits').querySelectorAll('.digit').forEach((n, i) => { if (s[i] !== '0' || i > 2) lead = false; text(n, s[i]); n.classList.toggle('lead', lead); n.classList.toggle('first', i === 0); });
   const known = channelAt(d), place = known ? null : places().find(p => Math.abs(p[0] - d.freq) < 1000);
   text($('dial-name'), beacon ? 'Mode S and ADS-B' : known ? known.name : place ? place[1] : bandAt(d.freq) || 'Unallocated');
@@ -397,10 +398,10 @@ function meters() {
   if (snr >= held || t - heldAt > 1500) { held = snr; heldAt = t; }
   const c = v => `${Math.min(100, v / 60 * 100)}%`;
   $('s-bar').style.width = c(snr); $('s-peak').style.left = c(held); $('s-squelch').style.left = c(d.squelch); $('s-squelch').hidden = !(d.squelch > 0) || d.mode === 'wfm';
-  text($('s-text'), l ? `${snr.toFixed(0)} dB` : '–'); text($('s-word'), l ? `R${readability(snr)}` : ''); text($('s-level'), l ? `${l.signal.toFixed(0)} dBFS` : '');
+  text($('s-text'), l ? snr.toFixed(0) : '–'); text($('s-word'), l ? `${readability(snr)}/5` : '–'); text($('s-level'), l ? `${l.signal.toFixed(0)} dBFS` : '–');
   const hears = heard(), rx = state.receivers.find(r => r.id === (channelAt(d)?.id || hears));
-  $('smeter').classList.toggle('open', !!rx?.open); text($('s-lamp'), rx ? rx?.open ? 'OPEN' : 'SQL' : 'MUTED');
-  text($('s-offset'), rx?.open && d.mode === 'am' && Math.abs(rx.offset) > 20 ? `${rx.offset > 0 ? '+' : '−'}${num(Math.abs(rx.offset))} Hz` : '');
+  $('sig').classList.toggle('open', !!rx?.open); text($('s-lamp'), rx ? rx.open ? 'Squelch open' : 'Squelch closed' : '');
+  text($('s-offset'), rx?.open && d.mode === 'am' && Math.abs(rx.offset) > 20 ? `${rx.offset > 0 ? '+' : '−'}${num(Math.abs(rx.offset))} Hz` : '–');
   const id = hears;
   if (audio.ctx && id !== tapped) {
     if (!analyser) { analyser = audio.ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = .7; }

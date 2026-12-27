@@ -114,7 +114,13 @@ export function start() {
   $('log-search').oninput = e => { query = e.target.value.trim().toLowerCase(); drawLog(); };
   $('comms-close').append(icon('close'));
   $('comms-close').onclick = () => toggle(open);
-  $('volume-icon').append(icon('sound'));
-  for (const v of document.querySelectorAll('.master')) { v.value = audio.volume; v.oninput = () => audio.setVolume(+v.value); on('volume', () => { v.value = audio.volume; }); }
+  const loud = () => {
+    for (const v of document.querySelectorAll('.master')) { v.value = audio.volume; v.style.setProperty('--v', audio.volume / v.max); v.classList.toggle('muted', audio.muted); }
+    for (const b of document.querySelectorAll('.mute')) { b.setAttribute('aria-pressed', audio.muted); b.title = b.ariaLabel = audio.muted ? 'Sound on' : 'Mute'; b.replaceChildren(icon(audio.muted ? 'mute' : 'sound')); }
+    for (const o of document.querySelectorAll('.loud')) text(o, audio.muted ? 'Muted' : `${Math.round(audio.volume * 100)}%`);
+  };
+  for (const v of document.querySelectorAll('.master')) v.oninput = () => audio.setVolume(+v.value);
+  for (const b of document.querySelectorAll('.mute')) b.onclick = () => audio.mute();
+  on('volume', loud); loud();
 }
 export const closeComms = () => open ? (toggle(open), true) : false;

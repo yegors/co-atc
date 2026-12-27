@@ -115,7 +115,7 @@ function timeline() {
   // the scale stays put while the rows scroll
   const [q, aw, ah] = fit($('ab-scale'));
   q.clearRect(0, 0, aw, ah); q.font = `10.5px ${MONO}`; q.textAlign = 'center'; q.fillStyle = '#7f9392';
-  const label = span > 700 ? 600 : span > 200 ? 120 : 30;
+  const need = span / (w - NOW) * 62, label = [30, 60, 120, 300, 600, 1200, 1800].find(s => s >= need && s >= (span > 700 ? 600 : span > 200 ? 120 : 30)) || 3600; // room for each time
   for (let t = Math.floor(now / label) * label; t > now - span; t -= label) { const x = X(t); if (x > 26 && x < w - NOW - 16) q.fillText(new Date(t * 1000).toISOString().slice(11, label < 60 ? 19 : 16), x, ah - 7); }
   q.fillStyle = '#4fe08a'; q.fillText('NOW', w - NOW / 2, ah - 7);
 }

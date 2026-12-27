@@ -31,7 +31,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 | `internal/weather`, `internal/cloud` | internet sources, all optional |
 | `internal/core` | connects everything; settings; assistant tools |
 | `internal/server` | HTTP and WebSocket API |
-| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` page: one selected radio, `band` frequency bar, `receiver` (+ `waterfall`) always visible, and below it the views `airband`, `datalink`, `adsb` and Signal (`meaning`); `split` draggable borders, `speakers` colours, `tip` explanations of terms, `live` shared state, `geo` calculations |
+| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` page: one selected radio, `band` frequency bar, `receiver` (+ `waterfall`) always visible, and below it the views `airband`, `datalink`, `adsb`; right column with the radios and the desk: signal (`receiver`, `meaning`) and `sound`; `split` draggable borders, `speakers` colours, `tip` explanations of terms, `live` shared state, `geo` calculations |
 
 ## Rules
 
@@ -42,7 +42,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 - Never hide missing samples: whoever passes samples on must pass on gaps too (`gap` of a tap).
 - Unknown is `nil`, never zero. Every value has a receive time.
 - Receive only. No transmit code; bias tee stays off.
-- Radios page: every element has one place. Top is where (frequencies), right is which (radios, sound), middle is what (receiver, view). A choice in one updates the others; background events never switch the view.
+- Radios page: every element has one place. Top is where (frequencies), right is which radio, its signal and the sound, middle is what (receiver, view). A choice in one updates the others; background events never switch the view.
 - Do not copy code from GPL projects. Credit ideas in a comment and in CREDITS.md.
 - No runtime dependencies on other programs, CDNs or config files.
 - Never return an API key from the API, print it or log it. `configs/config.toml` is from the old version and holds real keys.

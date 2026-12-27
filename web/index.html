@@ -94,7 +94,7 @@
   <footer id="deck" aria-label="Radio">
     <div id="units"></div>
     <section class="unit" id="advisory" hidden><button type="button" class="main" id="ask-open"><span class="lamp"></span><span class="what"><b>Advisory</b><small>hold Space to talk</small></span></button><button id="talk" type="button" class="more" title="Hold to talk" aria-label="Hold to talk"></button></section>
-    <label class="vol" title="Volume"><span id="volume-icon"></span><input class="master" type="range" min="0" max="1.500" step="0.01" aria-label="Volume"></label>
+    <div class="vol"><button type="button" class="mute tool"></button><input class="master" type="range" min="0" max="1.5" step="0.01" aria-label="Volume"></div>
   </footer>
 </main>
 
@@ -113,9 +113,7 @@
         <div class="lead"><span id="rx-radio"></span>
           <div id="readout"><div id="digits" aria-label="Frequency. Scroll or click a digit to change it"></div><span class="unit-mhz">MHz</span></div>
           <div id="rx-what"><b id="dial-name"></b><small id="dial-band"></small></div></div>
-        <ul id="ms-facts" class="only-adsb" data-term="adsb"></ul>
         <div id="actions" class="tune"><button id="seek-down" type="button" title="Seek down (P)" aria-label="Seek down"></button><button id="listen" type="button" title="Space"><span>Monitor</span></button><button id="seek-up" type="button" title="Seek up (N)" aria-label="Seek up"></button></div>
-        <div id="smeter" class="tune" data-term="snr"><p><b id="s-text"></b><span id="s-word"></span><span id="s-level"></span><span id="s-offset"></span><span id="s-lamp"></span></p><div class="scale"><i id="s-bar"></i><u id="s-peak"></u><s id="s-squelch"></s></div></div>
         <div id="fine" class="tune">
           <label data-term="mode">Mode <select id="modes"></select></label>
           <label data-term="filter">Filter <select id="width"></select></label>
@@ -154,11 +152,6 @@
             <div id="ms-feed"><div class="ms-cols" aria-hidden="true"><span>UTC</span><span>ICAO</span><span>Flight</span><span>DF/TC</span><span>Type</span><span>Decoded</span><span>RSSI</span><span>Raw</span></div><div id="ms-scroll" tabindex="-1"><div id="ms-tall"><ul id="ms-lines"></ul></div></div></div>
             <div id="ms-aircraft" hidden><table><thead><tr id="ac-head"></tr></thead><tbody id="ac-rows"></tbody></table></div>
           </section>
-          <section id="signal" class="stage" aria-label="Signal">
-            <div id="meaning" aria-live="polite"></div>
-            <figure><figcaption>Channel IF</figcaption><canvas id="channel" role="img" aria-label="Spectrum of the tuned channel"></canvas></figure>
-            <figure><figcaption id="sound-what">Audio</figcaption><canvas id="sound" role="img" aria-label="Spectrum of the audio"></canvas></figure>
-          </section>
         </div>
         <i class="split" id="insp-split" data-size="--detail" data-of="insp" data-dir="x" data-from="end"></i>
         <div id="insp" aria-label="Details">
@@ -179,10 +172,29 @@
   </div>
   <i class="split" data-size="--crew" data-of="crew" data-dir="x" data-from="end"></i>
 
-  <aside id="crew" aria-label="Radios and sound">
+  <aside id="crew" aria-label="Radios, signal and sound">
     <h2>Radios</h2>
     <ul id="radio-cards"></ul>
-    <section id="au" aria-label="Sound"><header><h2>Sound</h2><button id="mute-all" type="button">Mute all</button></header><p id="au-what"></p><p id="au-now"></p><label class="vol" title="Master volume"><input class="master" type="range" min="0" max="1.5" step="0.01" aria-label="Volume"></label></section>
+    <i class="split" data-size="--desk" data-of="desk" data-dir="y" data-from="end"></i>
+    <div id="desk">
+      <section id="sig" aria-label="Signal">
+        <header><h2>Signal</h2><span id="s-of"></span><span id="s-lamp" class="tune" data-term="squelch"></span></header>
+        <ul id="ms-facts" class="only-adsb" data-term="adsb"></ul>
+        <div id="smeter" class="tune" data-term="snr">
+          <p><b id="s-text"></b><small>dB SNR</small></p>
+          <dl><div><dt>Level</dt><dd id="s-level"></dd></div><div><dt>Readability</dt><dd id="s-word"></dd></div><div><dt>Offset</dt><dd id="s-offset"></dd></div></dl>
+          <div class="scale"><i id="s-bar"></i><u id="s-peak"></u><s id="s-squelch"></s></div><div class="ticks" aria-hidden="true"><span>0</span><span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>60</span></div>
+        </div>
+        <div id="meaning" aria-live="polite"></div>
+        <div id="scopes" class="tune"><figure><figcaption>Channel</figcaption><canvas id="channel" role="img" aria-label="Spectrum of the tuned channel"></canvas></figure><figure><figcaption>Audio</figcaption><canvas id="sound" role="img" aria-label="Spectrum of the audio"></canvas></figure></div>
+      </section>
+      <section id="au" aria-label="Sound">
+        <header><h2>Sound</h2><button id="mute-all" type="button" title="Stop monitoring every channel">Stop all</button></header>
+        <div id="now"><b id="now-name"></b><span id="now-who"></span><canvas id="now-trace" aria-hidden="true"></canvas></div>
+        <ul id="ears" aria-label="Monitored channels"></ul>
+        <div id="master"><button type="button" class="mute"></button><input class="master" type="range" min="0" max="1.5" step="0.01" aria-label="Master volume"><output class="loud"></output></div>
+      </section>
+    </div>
   </aside>
 </main>
 

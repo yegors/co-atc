@@ -315,7 +315,7 @@ export class Channel {
     g.fillStyle = '#04080a'; g.fillRect(0, 0, w, h);
     g.fillStyle = 'rgba(255,208,66,.13)'; g.fillRect(X(v.low), 0, X(v.high) - X(v.low), h - 14);
     g.font = `9px ${MONO}`; g.fillStyle = '#7f9392'; g.textAlign = 'center';
-    const st = nice(rate, 6);
+    const st = nice(rate, w < 240 ? 3 : 6);
     for (let k = -Math.floor(rate / 2 / st) * st; k <= rate / 2; k += st) { const x = X(k); g.fillStyle = '#132024'; g.fillRect(x, 0, 1, h - 14); g.fillStyle = '#7f9392'; if (x > 14 && x < w - 14) g.fillText(k ? `${k > 0 ? '+' : '−'}${Math.abs(k / 1e3)}k` : '0', x, h - 3); }
     g.beginPath();
     for (let i = 0; i < n; i++) g.lineTo((i + .5) / n * w, Math.min(h - 15, (h - 14) * (1 - (this.avg[i] - bot) / 62)));

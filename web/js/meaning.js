@@ -7,7 +7,7 @@ import { bandAt } from './waterfall.js';
 import { go } from './radios.js';
 
 const SANS = 'B612, system-ui, sans-serif';
-let key = '', sock = null, shape = '', names = new Set();
+let key = '', sock = null, shape = '', names = new Set(), since = 0;
 const about = [
   [.19, .535, 'AM carrier keyed with a Morse ident', 'NDB, airport locators'], [.535, 1.705, 'AM, 10 kHz channels', 'Broadcast'], [2.85, 22, 'USB, SELCAL', 'Oceanic control, VOLMET, HFDL'],
   [87.5, 108, 'Wide FM, 200 kHz channels, RDS on 57 kHz', 'Broadcast'], [108, 112, 'AM, 50 kHz channels. Localizers on odd 100 kHz', 'ILS localizer, terminal VOR, ATIS'], [112, 117.975, 'AM, 50 kHz channels, 30 Hz AM and FM on 9960 Hz', 'VOR, some with voice'],
@@ -21,14 +21,16 @@ export function show(d) {
   const hz = d?.hz || 0, kind = !d || !d.covered ? '' : hz >= 87.5e6 && hz < 108e6 && d.mode === 'wfm' ? 'fm' : hz >= 108e6 && hz < 118e6 ? 'beacon' : '';
   const k = d ? `${kind} ${kind ? hz : bandAt(hz)} ${d.known?.id || ''} ${d.covered}` : '';
   if (k === key) return;
-  key = k; sock?.close(); sock = null; shape = ''; names = new Set();
+  key = k; sock?.close(); sock = null; shape = ''; names = new Set(); since = performance.now();
   const box = $('meaning');
-  if (!d) return;
+  box.className = kind;
+  if (!d) { box.replaceChildren(); return; }
   if (!kind) { plain(box, d); return; }
   if (kind === 'fm') station(box, null, hz); else beacon(box, null, hz);
   sock = connect(wsURL(`/api/decode?kind=${kind}&freq=${hz}`), { message: b => { const m = JSON.parse(b); if (m.error) return; kind === 'fm' ? station(box, m, hz) : beacon(box, m, hz); } });
 }
 function plain(box, d) {
+  if (d.known) { box.replaceChildren(); return; }
   const f = d.hz / 1e6, a = about.find(x => f >= x[0] && f < x[1]), row = (k, v) => el('div', {}, el('dt', {}, k), el('dd', {}, v));
   const link = f > 136.6 && f < 137 ? ['Open Datalink', 'datalink'] : f > 1088 && f < 1092 ? ['Open ADS-B', 'adsb'] : null;
   box.replaceChildren(...(a ? [el('dl', { class: 'kv2' }, row('Use', a[3]), row('Signals', a[2]))] : []), ...(link ? [el('button', { type: 'button', onclick: () => go(link[1]) }, link[0])] : []));
@@ -40,13 +42,13 @@ const canvas = c => { const d = devicePixelRatio || 1, w = c.clientWidth, h = c.
 function station(box, m, hz) {
   if (shape !== 'fm') {
     shape = 'fm';
-    box.replaceChildren(el('p', { class: 'kicker', 'data-term': 'rds' }, 'FM broadcast, RDS'), el('h3', { id: 'mn-name' }), el('p', { id: 'mn-text', class: 'song' }), el('p', { id: 'mn-facts' }), el('canvas', { id: 'mn-mpx' }), el('p', { class: 'note' }, 'Baseband 0 to 80 kHz: mono, 19 kHz pilot, stereo difference, RDS.'));
+    box.replaceChildren(el('h3', { id: 'mn-name', 'data-term': 'rds' }), el('p', { id: 'mn-text', class: 'song' }), el('p', { id: 'mn-facts' }), el('canvas', { id: 'mn-mpx', 'data-tip': 'Baseband 0 to 80 kHz: mono, 19 kHz pilot, stereo difference, RDS' }));
   }
   // Some stations send the song in pieces where their name belongs.
   if (m?.name) names.add(m.name);
-  text($('mn-name'), m?.call || (names.size === 1 ? m?.name : '') || `${mhz(hz, 1)} FM`);
+  text($('mn-name'), m?.call || (names.size === 1 && performance.now() - since > 12e3 ? m?.name : '') || `${mhz(hz, 1)} FM`);
   text($('mn-text'), m?.text || (m ? m.good > .2 ? 'RDS locked, waiting for radio text' : 'No RDS' : 'Decoding…'));
-  text($('mn-facts'), m ? [m.genre, m.stereo ? 'Stereo pilot' : 'Mono', m.call, m.name && names.size > 1 ? m.name : ''].filter(Boolean).join(', ') : '');
+  text($('mn-facts'), m ? [m.genre, m.stereo ? 'Stereo pilot' : 'Mono'].filter(Boolean).join(', ') : '');
   if (!m) return;
   const v = typeof m.mpx === 'string' ? [...atob(m.mpx)].map(c => c.charCodeAt(0)) : m.mpx || [], [g, w, h] = canvas($('mn-mpx')), X = k => k / 80 * w, low = Math.min(...v.slice(130, 158)) - 6, tall = h - 34;
   const parts = [[0, 15.5, 'L+R', '#e76624'], [18, 20, '', '#d28e05'], [23, 53, 'L−R', '#338ced'], [55, 59.5, 'RDS', '#00a888']];
@@ -66,7 +68,7 @@ function beacon(box, m, hz) {
   const expect = n && lat !== undefined ? ((bearing(n.lat, n.lon, lat, lon) - (state.area.declination || 0)) % 360 + 360) % 360 : null, off = n?.outages?.some(o => o.active);
   if (shape !== 'beacon') {
     shape = 'beacon';
-    box.replaceChildren(el('p', { class: 'kicker', 'data-term': 'vor' }, 'VOR / ILS'), el('h3', { id: 'mn-name' }), el('p', { id: 'mn-text' }), el('canvas', { id: 'mn-rose' }), el('p', { id: 'mn-facts' }), el('p', { id: 'mn-morse', 'data-tip': 'Ident, 1020 Hz tone' }));
+    box.replaceChildren(el('canvas', { id: 'mn-rose' }), el('h3', { id: 'mn-name', 'data-term': 'vor' }), el('p', { id: 'mn-text' }), el('p', { id: 'mn-facts' }), el('p', { id: 'mn-morse', 'data-tip': 'Ident, 1020 Hz tone' }));
   }
   text($('mn-name'), n ? `${n.name}` : ils ? 'ILS localizer' : 'Unlisted station');
   text($('mn-text'), off ? 'NOTAM: out of service' : m?.radial !== undefined ? `Radial ${deg(m.radial)} measured` : ils ? '90 and 150 Hz tones found' : !m || m.signal < 24 ? 'Carrier too weak to decode' : 'Carrier found, measuring the radial (up to 30 s)');

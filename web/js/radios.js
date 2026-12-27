@@ -1,10 +1,9 @@
 // The Radios page. One radio is always selected and everything follows from
 // it: the frequency bar on top shows where it is, the column on the right what
-// it does, the middle what it receives, and below that the matching view.
+// it does with its signal and sound, the middle its spectrum and the views.
 import { $, el, icon, sync, text, api, mhz, store, toast, num } from './util.js';
 import { state, on } from './live.js';
 import { audio } from './audio.js';
-import { said } from './deck.js';
 import * as band from './band.js';
 import * as split from './split.js';
 import * as speakers from './speakers.js';
@@ -12,6 +11,7 @@ import * as airband from './airband.js';
 import * as datalink from './datalink.js';
 import * as adsb from './adsb.js';
 import * as receiver from './receiver.js';
+import * as sound from './sound.js';
 
 export const modes = {
   am: { name: 'AM', title: 'AM: aircraft voice, ATIS, broadcast', width: 8000, widths: [3000, 5000, 6000, 8000, 10000, 15000] },
@@ -27,7 +27,7 @@ export const running = r => r?.health.state === 'running';
 export const saved = () => state.receivers.filter(r => !r.temp);
 export const covers = (r, hz, w = 0) => r.caps.usable && Math.abs(hz - r.freq) + w / 2 <= r.rate / 2 * r.caps.usable;
 
-let active = false, stage = store('view') || 'airband', folded = store('folded') || false;
+let active = false, wanted = '', stage = store('view') || 'airband', folded = store('folded') || false;
 const isAdsb = r => state.status?.adsb.radio === r.id;
 const current = () => state.radios.find(r => r.id === receiver.radio());
 const patch = (r, c) => api('PATCH', `/radios/${r.id}`, c);
@@ -41,15 +41,14 @@ const views = {
   airband: ['Airband', airband, r => !isAdsb(r) && saved().some(x => covers(r, x.freq, 8000)), 'No radio is on the airband.', 125e6],
   datalink: ['Datalink', datalink, r => !isAdsb(r) && covers(r, 136.8e6, 3e5), 'No radio receives the data link channels, 136.650 to 136.975 MHz.', 136.8e6],
   adsb: ['ADS-B', adsb, isAdsb, 'No radio receives 1090 MHz.', 1090e6],
-  signal: ['Signal', { show() {}, key: () => false, start() {} }, r => !isAdsb(r), 'This needs a radio other than the one for ADS-B.', 98.1e6],
 };
 if (!views[stage]) stage = 'airband';
 const feeds = (r, k) => running(r) && views[k][2](r);
 const feeders = k => state.radios.filter(r => feeds(r, k)).sort((a, b) => b.auto - a.auto);
-// best is the view that says most about what a radio is tuned to.
+// best is the view for what a radio is tuned to, if there is one.
 function best(r) {
-  const hz = receiver.vfo(), k = isAdsb(r) ? 'adsb' : hz >= 136.5e6 && hz < 137.1e6 ? 'datalink' : hz >= 117.975e6 && hz < 136.5e6 ? 'airband' : 'signal';
-  return feeds(r, k) ? k : 'signal';
+  const hz = receiver.vfo(), k = isAdsb(r) ? 'adsb' : hz >= 136.5e6 && hz < 137.1e6 ? 'datalink' : hz >= 117.975e6 && hz < 136.5e6 ? 'airband' : '';
+  return k && feeds(r, k) ? k : stage;
 }
 function stand(k) {
   stage = k; store('view', k);
@@ -102,7 +101,7 @@ export async function tuneTo(hz) {
   if (!active) location.hash = 'radios';
   fits();
 }
-export function lookAt(hex) { adsb.look(hex); if (active) go('adsb'); else { stage = 'adsb'; folded = false; location.hash = 'radios'; } }
+export function lookAt(hex) { adsb.look(hex); if (active) go('adsb'); else { wanted = 'adsb'; location.hash = 'radios'; } }
 
 /* ---- changing a radio ---- */
 
@@ -292,23 +291,14 @@ export function edit(r) {
 }
 
 
-/* ---- what is audible ---- */
-
-function drawAudio() {
-  const on_ = saved().filter(r => audio.listening.has(r.id)), v = receiver.sounding(), open = on_.filter(r => airband.onAir(r.id)), solo = audio.solo && on_.find(r => r.id === audio.solo);
-  const clip = audio.clip && said.get(audio.clip);
-  text($('au-what'), [clip ? `Replay ${mhz(clip.freq)} ${clip.name}` : '', v ? `${mhz(v.freq)} ${v.mode}` : '', solo ? `Solo ${solo.name}` : on_.length === 1 ? on_[0].name : on_.length ? `${on_.length} channels monitored` : v || clip ? '' : 'Nothing is monitored'].filter(Boolean).join(', '));
-  text($('au-now'), open.map(r => `${mhz(r.freq)} ${r.name}`).join('\n'));
-  $('mute-all').disabled = !audio.listening.size && !audio.clip;
-}
-
 /* ---- start ---- */
 
 export function show(v) {
   if (v === active) return;
   active = v;
-  receiver.room(v); receiver.show(v); band.show(v);
-  if (v) { drawAudio(); if (feeders(stage).length) go(stage); else stand(stage); drawCards(); } else stand(stage);
+  receiver.room(v); receiver.show(v); band.show(v); sound.show(v); stand(stage);
+  if (wanted) go(wanted); else if (v) fits();
+  wanted = '';
 }
 export const key = e => receiver.key(e) || !folded && views[stage][1].key(e);
 export function start() {
@@ -322,11 +312,9 @@ export function start() {
   });
   $('vw-fold').onclick = () => fold(!folded); $('vw-none').lastChild.onclick = () => assign(stage);
   fold(folded);
-  $('mute-all').prepend(icon('mute')); $('mute-all').onclick = () => audio.muteAll();
+  sound.start();
   on('radios status settings', () => { if (active) { if (!current()) receiver.show(true); drawCards(); drawTabs(); } });
   // Remember where one was in each band.
   on('tuned', hz => { if (!active) return; const s = band.segmentAt(hz)[3]; if (s) store('last', { ...(store('last') || {}), [s]: hz }); drawTabs(); });
   on('receivers', () => { audio.known(new Set(state.receivers.map(r => r.id))); if (active) { drawTabs(); drawCards(); } });
-  on('receivers receiver listening clip', () => active && drawAudio());
-  setInterval(() => active && drawAudio(), 250);
 }

@@ -9,6 +9,7 @@ export const audio = {
   listening: new Set(store('listening') || []),
   volume: store('volume') ?? 0.8,
   levels: store('levels') || {}, // volume of single receivers, 1 = normal
+  muted: false, // the master switch, keeps what is monitored
   solo: null,
   clip: null, // id of the transmission being replayed
   taping: null, // { id, parts, rate, since }
@@ -18,11 +19,12 @@ export const audio = {
     if (this.ctx) { this.ctx.resume(); return; }
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
     this.gain = this.ctx.createGain();
-    this.gain.gain.value = this.volume;
+    this.gain.gain.value = this.muted ? 0 : this.volume;
     // A gentle limiter: several people may speak at once.
     const lim = this.ctx.createDynamicsCompressor();
     Object.assign(lim.threshold, { value: -8 }); lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = .003; lim.release.value = .15;
-    this.gain.connect(lim).connect(this.ctx.destination);
+    this.out = this.ctx.createAnalyser(); this.out.fftSize = 2048;
+    this.gain.connect(lim).connect(this.out).connect(this.ctx.destination);
     this.heads = new Map();
     this.strips = new Map();
     this.sock = connect(wsURL('/api/audio'), { open: () => this.update(), message: b => this.play(b) });
@@ -47,7 +49,8 @@ export const audio = {
     for (const id of this.listening) if (!ids.has(id)) { this.listening.delete(id); gone = true; }
     if (gone) { this.keep(); this.update(); emit('listening'); }
   },
-  setVolume(v) { this.volume = v; store('volume', v); if (this.gain) this.gain.gain.value = v; emit('volume'); },
+  setVolume(v, muted = false) { this.volume = v; this.muted = muted; store('volume', v); this.gain?.gain.setTargetAtTime(muted ? 0 : v, this.ctx.currentTime, .015); emit('volume'); },
+  mute() { this.setVolume(this.volume, !this.muted); },
   setLevel(id, v) { this.levels[id] = v; store('levels', this.levels); this.mix(); },
   setSolo(id) { this.solo = this.solo === id ? null : id; this.mix(); emit('listening'); },
   mix() { for (const [id, g] of this.strips || []) g.gain.value = !this.listening.has(id) || this.solo && this.solo !== id ? 0 : this.levels[id] ?? 1; },

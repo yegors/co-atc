@@ -13,7 +13,7 @@ A self-contained station for watching and listening to the airspace around an ai
 - **Airband console:** one row for each channel with signal, last call and a timeline of who spoke when, coloured by transmitter.
 - **Datalink:** VDL mode 2 and ACARS with their meaning: controller messages (CPDLC), positions, flight progress, engine and maintenance reports, crew messages. Raw text always beside it.
 - **ADS-B:** the raw 1090 MHz feed with decoded values, reception per aircraft, and any message opened down to its pulses and bits.
-- **Radios page:** a frequency bar from 1.8 MHz to 6 GHz shows where every radio is. Pick a radio, and its spectrum, waterfall and controls fill the middle, with the matching view below: airband, datalink, ADS-B, or the signal itself with RDS and VOR radials. Every border can be dragged.
+- **Radios page:** a frequency bar from 1.8 MHz to 6 GHz shows where every radio is. Pick a radio, and its spectrum, waterfall and controls fill the middle, with the matching view below: airband, datalink or ADS-B. The right column shows the signal (meter, spectra, RDS, VOR radial) and the sound: who is speaking, what is monitored, volume. Every border can be dragged.
 
 ![Airband](docs/radios.png)
 ![Raw 1090 MHz messages](docs/message.png)
