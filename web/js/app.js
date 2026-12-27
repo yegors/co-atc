@@ -10,6 +10,7 @@ import * as wx from './wx.js';
 import * as replay from './replay.js';
 import * as tools from './tools.js';
 import * as radios from './radios.js';
+import * as tip from './tip.js';
 import * as assistant from './assistant.js';
 import * as settings from './settings.js';
 
@@ -82,6 +83,7 @@ addEventListener('keyup', e => { if (e.key === ' ') assistant.release(); });
 addEventListener('blur', () => assistant.release());
 
 on('area', a => { text($('station'), a.home.ident ? a.home.iata || a.home.ident : ''); $('station').title = a.home.name || ''; $('welcome').hidden = !!a.home.ident; });
+tip.start();
 for (const m of [scope, traffic, flight, alerts, deck, wx, replay, tools, radios, assistant, settings]) m.start();
 show(location.hash.slice(1));
 start();

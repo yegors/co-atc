@@ -33,7 +33,7 @@ const (
 	spur    = 40e3  // receivers have a false signal in the middle
 	loyalty = 0.5   // a radio moves only if it is worth it
 	perDB   = 0.7   // what a decibel is worth; a voice is worth 10
-	curious = 2     // for a chance to compare radios
+	curious = 0.8   // for a chance to compare radios
 	patient = 40    // seconds a move waits for a conversation to end
 	calm    = 3     // seconds the wish for a move must last
 	airband = 118e6 // for people who have no channels yet

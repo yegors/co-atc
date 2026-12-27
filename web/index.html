@@ -86,7 +86,7 @@
         <div id="tab-flight"><canvas id="pfd" role="img" aria-label="Speed, altitude and heading. The figures are listed below."></canvas><canvas id="profile" role="img" aria-label="Altitude and speed over time"></canvas><div id="facts"></div></div>
         <div id="tab-track" hidden><ol id="phase-history"></ol><table><thead><tr><th>Time</th><th>Altitude</th><th>GS</th><th>NM</th></tr></thead><tbody id="track-rows"></tbody></table><p class="row"><button id="track-save" type="button">Save as CSV</button></p></div>
         <div id="tab-near" hidden><label class="reach">Within <input id="reach" type="range" min="1" max="30"><output id="reach-text"></output></label><table><thead><tr><th>Aircraft</th><th>NM</th><th>Alt ±</th><th>Bearing</th><th>Closest</th></tr></thead><tbody id="near-rows"></tbody></table><p id="near-none" class="note">Nobody else this close.</p></div>
-        <div id="tab-comms" hidden><ul id="comms-rows"></ul><p id="comms-none" class="note"></p></div>
+        <div id="tab-comms" hidden><ul id="comms-rows"></ul><h3 id="text-head" data-term="datalink" hidden>Texts</h3><ul id="text-rows"></ul><p id="comms-none" class="note"></p></div>
       </div>
     </section>
   </aside>
@@ -98,34 +98,99 @@
   </footer>
 </main>
 
-<main id="radios">
-  <aside id="racks" aria-label="Radios"><h2>Radios</h2><ul id="rack"></ul><section id="front"></section></aside>
-  <section id="console">
-    <div id="dial">
-      <div id="set-title"><b></b><small></small></div>
-      <div id="readout">
-        <div id="digits" aria-label="Frequency. Scroll or click a digit to change it"></div>
-        <form id="freq-entry" hidden><input id="freq" inputmode="decimal" autocomplete="off" aria-label="Frequency in MHz"></form><span class="unit-mhz">MHz</span>
-        <button id="type-freq" type="button" class="tool" title="Type a frequency. Or just start typing" aria-label="Type a frequency"></button>
-        <div class="where"><b id="dial-name"></b><small id="dial-band"></small></div>
+<main id="radios" data-stage="voices">
+  <nav id="ribbon" aria-label="Parts of the radio spectrum"><canvas id="ribbon-view" aria-hidden="true"></canvas><div id="ribbon-go"></div></nav>
+
+  <section id="voices" class="stage" aria-label="Pilots and controllers">
+    <div id="now" class="empty">
+      <div id="now-voice">
+        <p class="kicker" id="now-state"></p>
+        <h1 id="now-name"></h1>
+        <p class="sub"><b id="now-freq"></b><span id="now-about" data-term="speaker"></span></p>
       </div>
-      <div id="tuning" role="group" aria-label="Tuning"><button id="seek-down" type="button" title="Previous signal in view (P)" aria-label="Previous signal"></button><button id="down" type="button" title="One step down (←)" aria-label="Step down"></button><select id="step" aria-label="Step" title="Step"></select><button id="up" type="button" title="One step up (→)" aria-label="Step up"></button><button id="seek-up" type="button" title="Next signal in view (N)" aria-label="Next signal"></button></div>
-      <div id="actions"><button id="listen" type="button" title="Space"><span>Listen</span></button><button id="tape" type="button" title="Record the sound to a WAV file"><span>Record</span></button><button id="goto" type="button" aria-expanded="false" title="Airport, navaid and other frequencies (G)">Go to</button><button id="keep" type="button" title="Save as a channel">Save</button></div>
-      <div id="goto-pop" class="pop" hidden></div>
-      <div id="modes" class="seg" role="group" aria-label="Mode"></div>
-      <label class="knob">Filter <select id="width"></select></label>
-      <div id="smeter" title="Signal above noise. The marker is the squelch"><span id="s-lamp">OFF</span><div class="scale"><i id="s-bar"></i><u id="s-peak"></u><s id="s-squelch"></s></div><b id="s-text"></b><small id="s-level"></small><small id="s-offset"></small></div>
-      <label class="knob sq">Squelch <input id="squelch" type="range" min="0" max="40" step="1"><output id="squelch-text"></output></label>
+      <canvas id="now-wave" aria-hidden="true"></canvas>
+      <div id="now-facts">
+        <div class="clear" data-term="snr"><b id="now-clear"></b><i></i><small id="now-snr"></small></div>
+        <div class="both" data-term="antennas"><ul id="ears"></ul><small id="ears-note"></small></div>
+      </div>
+      <div id="now-tools">
+        <button id="now-listen" type="button"></button><button id="now-play" type="button" hidden></button>
+        <span class="gap"></span>
+        <span class="label" data-term="clean">Noise cleaning</span><div id="now-clean" class="seg" role="group" aria-label="Noise cleaning"></div>
+      </div>
+      <p id="now-text"></p>
     </div>
-    <canvas id="overview" aria-label="Whole window of the radio"></canvas>
-    <div id="scope-box"><canvas id="scope" tabindex="0" aria-label="Spectrum and waterfall"></canvas><p id="scope-notice"></p><p id="scope-hint"></p></div>
-    <div id="display-tools"></div>
+    <header class="bar"><h2>Conversation</h2><p>Each colour is one transmitter. Click a voice to hear it again.</p><div id="river-span" class="seg" role="group" aria-label="How far back"></div></header>
+    <div id="river-box"><canvas id="river" role="img" aria-label="Who spoke when, one row for each channel"></canvas><p id="river-none">Nobody has spoken in this time.</p><div id="river-card" hidden></div></div>
   </section>
-  <aside id="right" aria-label="Channels">
-    <div id="closeups"><figure><figcaption>Channel</figcaption><canvas id="channel" role="img" aria-label="Close-up of the tuned channel"></canvas></figure><figure><figcaption>Sound</figcaption><canvas id="sound" role="img" aria-label="Spectrum of the sound"></canvas></figure></div>
-    <header><h2>Channels <small id="mixer-count"></small></h2><button id="mute-all" type="button">Mute all</button><button id="mixer-add" type="button" class="tool" title="Add a channel" aria-label="Add a channel"></button></header>
-    <div class="line"><input id="mixer-find" type="search" placeholder="Find a channel" aria-label="Find a channel"><label class="vol" title="Volume of everything"><input class="master" type="range" min="0" max="1.500" step="0.01" aria-label="Volume"></label></div>
-    <ul id="mixer"></ul>
+
+  <section id="positions" class="stage" aria-label="Aircraft positions">
+    <header id="ps-head">
+      <div><p class="kicker" data-term="adsb">One message, taken apart</p><h1 id="ps-who"></h1><p id="ps-says"></p><p id="ps-what"></p></div>
+      <div class="tools"><button id="ps-all" type="button" hidden></button><button id="ps-map" type="button" hidden>Show on the map</button><button id="ps-only" type="button" title="Show only messages of this aircraft">Follow it</button><button id="ps-hold" type="button" title="Keep this message on the screen"></button><button id="ps-next" type="button">Next</button></div>
+    </header>
+    <div id="ps-box"><canvas id="ps-wave" role="img" aria-label="Pulses of the message and the bits in them"></canvas><p id="ps-none"></p></div>
+    <ul id="ps-cards"></ul>
+    <footer><ul id="ps-past" aria-label="Recent messages"></ul><ul id="ps-facts"></ul></footer>
+  </section>
+
+  <section id="texts" class="stage" aria-label="Aircraft texts">
+    <div id="tx-hero" class="empty">
+      <canvas id="tx-stars" role="img" aria-label="Directions of the radio wave, one point for each symbol" data-term="symbols"></canvas>
+      <div>
+        <p class="kicker"><b id="tx-from"></b><i></i><b id="tx-to"></b></p>
+        <h1 id="tx-title"></h1><p id="tx-about"></p>
+        <div id="tx-text"></div>
+        <p id="tx-signal"></p>
+        <div class="tools"><button id="tx-map" type="button" hidden>Show on the map</button><button id="tx-live" type="button" hidden>Back to live</button></div>
+      </div>
+    </div>
+    <canvas id="tx-channels" role="img" aria-label="Messages on each data channel" data-tip="The fourteen channels used for texts, and how many messages came in on each."></canvas>
+    <header class="bar"><h2 data-term="datalink">Messages</h2><input id="tx-find" type="search" placeholder="Flight, registration or word" aria-label="Find a message"><label class="check" title="Most transmissions only keep the connection alive"><input id="tx-quiet" type="checkbox">Show housekeeping</label><label class="check"><input id="tx-on" type="checkbox">Read texts</label></header>
+    <div id="tx-scroll"><p id="tx-none"></p><ul id="tx-list"></ul></div>
+  </section>
+
+  <section id="explore" class="stage" aria-label="Explore">
+    <div id="console">
+      <div id="dial">
+        <div id="readout">
+          <div id="digits" aria-label="Frequency. Scroll or click a digit to change it"></div>
+          <form id="freq-entry" hidden><input id="freq" inputmode="decimal" autocomplete="off" aria-label="Frequency in MHz"></form><span class="unit-mhz">MHz</span>
+          <button id="type-freq" type="button" class="tool" title="Type a frequency. Or just start typing" aria-label="Type a frequency"></button>
+        </div>
+        <div id="actions"><button id="seek-down" type="button" title="Previous signal (P)" aria-label="Previous signal"></button><button id="listen" type="button" title="Space"><span>Listen</span></button><button id="seek-up" type="button" title="Next signal (N)" aria-label="Next signal"></button></div>
+        <div id="smeter" title="How strong the signal is, compared with the noise around it"><p><b id="s-word"></b><span id="s-text"></span><span id="s-lamp"></span></p><div class="scale"><i id="s-bar"></i><u id="s-peak"></u><s id="s-squelch"></s></div><small id="s-level"></small><small id="s-offset"></small></div>
+        <span class="gap"></span>
+        <button id="goto" type="button" aria-expanded="false" title="Airport, beacon and other frequencies (G)">Places</button><button id="keep" type="button" title="Keep this frequency as a channel">Save</button><button id="tape" type="button" title="Record the sound to a file"><span>Record</span></button>
+        <button id="more-controls" type="button" title="Every control a radio engineer would ask for (X)">Expert</button>
+        <div id="goto-pop" class="pop" hidden></div>
+        <div id="fine">
+          <div id="through" class="seg" role="group" aria-label="Radio" data-tip="Which radio you look through"></div>
+          <div id="modes" class="seg" role="group" aria-label="Kind of transmission" data-term="mode"></div>
+          <div id="tuning" role="group" aria-label="Tuning"><button id="down" type="button" title="One step down (←)" aria-label="Step down"></button><select id="step" aria-label="Step" title="How far one step goes"></select><button id="up" type="button" title="One step up (→)" aria-label="Step up"></button></div>
+          <label class="knob" data-term="filter">Filter <select id="width"></select></label>
+          <label class="knob sq" data-term="squelch">Squelch <input id="squelch" type="range" min="-1" max="40" step="1"><output id="squelch-text"></output></label>
+        </div>
+      </div>
+      <canvas id="overview" aria-label="Whole window of the radio"></canvas>
+      <div id="scope-box"><canvas id="scope" tabindex="0" aria-label="Spectrum and waterfall"></canvas><p id="scope-notice"></p><p id="scope-hint"></p></div>
+      <div id="display-tools"></div>
+    </div>
+    <aside id="about">
+      <div class="where"><b id="dial-name"></b><small id="dial-band"></small></div>
+      <div id="meaning" aria-live="polite"></div>
+      <div id="closeups"><figure><figcaption>The signal, close up</figcaption><canvas id="channel" role="img" aria-label="Close-up of the tuned channel"></canvas></figure><figure><figcaption>The sound in it</figcaption><canvas id="sound" role="img" aria-label="Spectrum of the sound"></canvas></figure></div>
+      <button id="give-back" type="button" hidden>Give the radio back</button>
+    </aside>
+  </section>
+
+  <aside id="crew" aria-label="Radios and channels">
+    <h2 class="main">Radios</h2><ul id="radio-cards"></ul>
+    <section id="front" hidden></section>
+    <header class="main"><h2>Channels</h2><button id="mute-all" type="button">Mute all</button><button id="mixer-add" type="button" class="tool" title="Add a channel" aria-label="Add a channel"></button></header>
+    <div id="groups" class="main" role="group" aria-label="Listen to a group"></div>
+    <div class="line main"><input id="mixer-find" type="search" placeholder="Find a channel" aria-label="Find a channel"><label class="vol" title="Volume of everything"><input class="master" type="range" min="0" max="1.5" step="0.01" aria-label="Volume"></label></div>
+    <ul id="mixer" class="main"></ul>
   </aside>
 </main>
 

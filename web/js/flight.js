@@ -7,6 +7,7 @@ import { instruments, profile } from './instruments.js';
 import { magnetic } from './traffic.js';
 import { said } from './deck.js';
 import { audio } from './audio.js';
+import { lookAt } from './radios.js';
 
 let tab = 'flight', reach = store('reach') ?? 8;
 
@@ -53,7 +54,7 @@ function build() {
     d.ontoggle = () => store('facts', { ...store('facts'), [title]: d.open });
     $('facts').append(d);
   }
-  const tools = [['prev', 'Back to the list (Esc)', () => choose(null), 'left'], ['f-center', 'Center', () => center(state.aircraft.get(state.selected)), 'target'], ['f-follow', 'Follow (F)', toggleFollow, 'plane'], ['f-measure', 'Measure to the airport', () => measureFrom(state.selected), 'ruler']];
+  const tools = [['prev', 'Back to the list (Esc)', () => choose(null), 'left'], ['f-signal', 'Its radio signal, taken apart', () => lookAt(state.selected), 'radio'], ['f-center', 'Center', () => center(state.aircraft.get(state.selected)), 'target'], ['f-follow', 'Follow (F)', toggleFollow, 'plane'], ['f-measure', 'Measure to the airport', () => measureFrom(state.selected), 'ruler']];
   $('flight-tools').append(...tools.map(([id, label, fn, i]) => el('button', { type: 'button', class: 'tool', id, title: label, 'aria-label': label, onclick: fn }, icon(i))));
   for (const b of document.querySelectorAll('#flight-tabs button')) b.onclick = () => { tab = b.dataset.tab; detail.mark = null; draw(); };
   $('reach').value = reach;
@@ -108,7 +109,18 @@ function drawNear(a) {
   });
 }
 
+// Texts between this aircraft and the ground, fetched when the tab is open.
+let texts = { hex: '', at: 0, list: [] };
+async function fetchTexts(hex) {
+  if (texts.hex === hex && Date.now() - texts.at < 10000) return;
+  texts = { hex, at: Date.now(), list: texts.hex === hex ? texts.list : [] };
+  const d = await fetch(`/api/datalink?hex=${hex}&limit=60`).then(r => r.json()).catch(() => null);
+  if (d && texts.hex === hex) texts.list = d.list.flatMap(b => b.texts.map((t, i) => ({ ...t, key: b.time + i, time: b.time }))).filter(t => t.kind === 'text' && t.hex.toLowerCase() === hex.toLowerCase());
+}
 function drawComms(a) {
+  fetchTexts(a.hex);
+  $('text-head').hidden = !texts.list.length;
+  sync($('text-rows'), texts.list, t => t.key, t => el('li', {}, el('small', {}, `${clock(t.time)}  ${t.down ? 'to the ground' : 'from the ground'}`), el('b', {}, t.title), el('p', {}, t.text || '')), () => {});
   const list = [...said.values()].filter(t => t.aircraft?.includes(a.hex)).sort((x, y) => y.id - x.id);
   $('comms-none').hidden = list.length > 0;
   text($('comms-none'), state.settings?.speech.enabled ? 'Not mentioned on the radio yet.' : 'Transmissions can only be matched to aircraft when transcription is on, under Setup.');

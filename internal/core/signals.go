@@ -70,7 +70,7 @@ func (a *App) wants() []radio.Want {
 	}
 	out := make([]radio.Want, len(dataChannels))
 	for i, f := range dataChannels {
-		out[i] = radio.Want{Freq: float64(f), Width: dataWidth, Value: 1.2}
+		out[i] = radio.Want{Freq: float64(f), Width: dataWidth, Value: 1.8}
 	}
 	return out
 }
