@@ -39,7 +39,7 @@ export const onAir = id => { const s = live.get(id); return s && !s.end ? s : nu
 
 /* ---- rows ---- */
 
-const lastHeard = r => r.last_heard ? seconds(r.last_heard) : Math.max(0, ...[...said.values()].filter(t => t.receiver === r.id).map(t => seconds(t.at) + t.seconds));
+export const lastHeard = r => r.last_heard ? seconds(r.last_heard) : Math.max(0, ...[...said.values()].filter(t => t.receiver === r.id).map(t => seconds(t.at) + t.seconds));
 const groups = ['Tower', 'Arrivals', 'Departures', 'Terminal', 'Centre', 'Apron and de-ice', 'ATIS', 'Nearby airports', 'Advisory', 'Company', 'Unidentified'];
 const rank = g => { const i = groups.indexOf(g); return i < 0 ? 99 : i; }, groupOf = r => r.group || 'Other';
 const filters = { All: () => true, Monitored: r => audio.listening.has(r.id), 'Last hour': r => onAir(r.id) || realNow() - lastHeard(r) < 3600 };

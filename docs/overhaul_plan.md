@@ -272,4 +272,5 @@ Learned on the way:
 - **Channels:** 16 became 130, from published lists compared with a passive scan. New ones are `minor`: they do not move radios, are not transcribed, and ATIS is not logged.
 - **Processor:** channels of one radio are spread over several cores in groups of 24. With 117 channels the HackRF's thread went from 75% to 56% of a core.
 - **HackRF:** 18 and 20 MS/s are offered, see the USB measurements above. A new sample rate no longer takes a radio off the airband.
-- **Signal and sound:** the Signal tab is gone. Meter, channel and audio spectra, RDS, VOR and ADS-B figures sit in the right column above the sound, which shows who speaks, a level trace of the output, the monitored channels, and a master mute that keeps them.
+- **Signal and sound:** the Signal tab is gone. Meter, channel and audio spectra, RDS, VOR and ADS-B figures sit in the right column above the sound, which shows who speaks, a level trace of the output, a list of everything monitored with volume, solo and hold, and a master mute that keeps them.
+- **Monitoring:** jumping to another channel, band or radio never stops what is heard; only tuning (steps, seek, the spectrum) takes the sound along. Unsaved frequencies also play on while the map is open.

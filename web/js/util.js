@@ -24,6 +24,7 @@ const paths = {
   play: 'M8 5.5v13l10.5-6.5L8 5.5Z',
   stop: 'M7 7h10v10H7z', pause: 'M8 6v12M16 6v12',
   sound: 'M4 10v4h3.5L12 18V6L7.5 10H4Zm11.5-1.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12',
+  pin: 'M9 4h6l-1 6 3 3H7l3-3-1-6Zm3 9v7',
   mute: 'M4 10v4h3.5L12 18V6L7.5 10H4Zm12 0 4 4m0-4-4 4',
   close: 'm6 6 12 12M18 6 6 18',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 4 4',

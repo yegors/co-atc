@@ -42,6 +42,7 @@ function settle(r) {
   if (!d || !running(r) || adsb(r) || covers(r, d.freq) || performance.now() - went < 1500) return;
   const near = saved().filter(x => covers(r, x.freq, 8000)).sort((a, b) => !!a.minor - !!b.minor || Math.abs(a.freq - d.freq) - Math.abs(b.freq - d.freq))[0], hz = near?.freq || r.freq + Math.min(r.rate / 8, 300e3), u = usual(hz);
   Object.assign(d, { width: 0, clean: '', ...u, freq: near ? hz : Math.round(Math.round(hz / u.step) * u.step) }, near ? ofChannel(near) : {});
+  quiet(r.id);
 }
 const width = d => d.width || modes[d.mode].width;
 function edges(d) {
@@ -65,10 +66,11 @@ function set(change, id = selected) {
   const c = channelAt(d);
   if (c && change.freq !== undefined) Object.assign(d, ofChannel(c)); else if (c) keep(c, d);
   if (before?.id !== c?.id) carry(id, before, c);
+  if (change.freq !== undefined && !c) adopt(id, d);
   if (id === selected) { drawDial(); scope.dirty = true; retune(); if (change.freq !== undefined) emit('tuned', d.freq); }
   clearTimeout(timers[id]);
   timers[id] = setTimeout(() => patch(id, { vfo: { freq: d.freq, mode: d.mode, width: d.width, squelch: d.squelch, step: d.step } }).catch(() => {}), 600);
-  if (!c && own[id] && playing(id)) push(id);
+  if (!c && (playing(id) || busy[id] && busy[id] !== 3)) push(id);
 }
 // keep changes the saved channel the dial is on.
 let keeping = 0;
@@ -88,9 +90,34 @@ function carry(id, from, to) {
   if (playing(id)) audio.set(own[id], false);
   if (!audio.listening.has(to.id)) { audio.set(to.id, true); lent[id] = to.id; }
 }
+// Tuning (steps, seek, the spectrum) takes the sound along. Jumping to another
+// place does not: hold leaves the sound where it is, as a receiver of its own.
+export function hold(id) {
+  if (busy[id]) busy[id] = 3;
+  if (playing(id)) own[id] = 0;
+  lent[id] = 0;
+}
+const mine = r => r.temp && audio.temp.has(r.id) && audio.listening.has(r.id);
+const left = (id, d) => state.receivers.find(r => mine(r) && r.radio === id && Math.abs(r.freq - d.freq) < 1000 && !Object.values(own).includes(r.id));
+// pin holds a sound for good, also when the dial comes back to it.
+const pinned = new Set();
+export function pin(id, radio) {
+  if (pinned.delete(id)) adopt(radio, dial(radio)); else { pinned.add(id); if (own[radio] === id) hold(radio); }
+  if (radio === selected) drawDial();
+}
+// adopt makes a held receiver the dial's again when the dial comes back to it.
+function adopt(id, d) {
+  const h = left(id, d);
+  if (!h || pinned.has(h.id)) return;
+  if (playing(id)) { audio.set(h.id, false); return; }
+  own[id] = h.id; Object.assign(d, { mode: h.mode, width: h.width || 0, squelch: h.squelch, clean: h.clean || '' });
+}
+// sounds lists what plays besides saved channels. dial: it follows the dial.
+export const sounds = () => state.receivers.filter(mine).map(r => { const at = Object.keys(own).find(k => own[k] === r.id), d = at ? dial(at) : r; return { id: r.id, radio: r.radio, source: r.source, freq: d.freq, mode: d.mode, dial: !!at, pinned: pinned.has(r.id) }; });
 // heard is the receiver that sounds at the dial: a channel's, or the VFO's.
-function heard(id = selected) { const c = channelAt(dial(id)); return c ? audio.listening.has(c.id) ? c.id : 0 : playing(id) ? own[id] : 0; }
+function heard(id = selected) { const c = channelAt(dial(id)); return c ? audio.listening.has(c.id) ? c.id : 0 : playing(id) ? own[id] : left(id, dial(id) || {})?.id || 0; }
 // push sends the dial to the receiver, one request at a time, latest wins.
+// busy: 1 under way, 2 send again, 3 the dial has left it behind.
 const busy = {};
 async function push(id) {
   if (busy[id]) { busy[id] = 2; return; }
@@ -102,8 +129,8 @@ async function push(id) {
     else { rx = await api('POST', '/receivers', body); own[id] = rx.id; audio.temp.add(rx.id); if (!state.receivers.some(r => r.id === rx.id)) state.receivers.push(rx); audio.set(rx.id, true); }
   } catch { /* already reported */ }
   const again = busy[id] === 2;
+  if (busy[id] === 3) own[id] = 0;
   busy[id] = 0;
-  if (!open && own[id]) audio.set(own[id], false); // the page was left meanwhile
   if (again) push(id);
   drawDial();
 }
@@ -111,7 +138,7 @@ function listen(id = selected, want = !heard(id)) {
   const r = state.radios.find(o => o.id === id), c = channelAt(dial(id));
   if (r && adsb(r)) return;
   if (c) { lent[id] = 0; audio.set(c.id, want); drawDial(); return; }
-  if (!want) { if (own[id]) audio.set(own[id], false); drawDial(); return; }
+  if (!want) { const h = heard(id); if (h) audio.set(h, false); drawDial(); return; }
   audio.start();
   if (!r) return;
   if (!running(r)) { toast(`${title(r)} is not running`); return; }
@@ -137,9 +164,10 @@ async function move(r, freq, known) {
 
 // go tunes to a frequency: on a radio that has it in its window, else on the
 // selected one if it is free, else on one the user picks. use: this radio.
+// jump: what is heard stays where it is.
 const beside = (r, hz) => Math.max(r.caps.min_freq, Math.round((hz - Math.min(r.rate / 8, 300e3)) / 1e5) * 1e5); // off centre, where the radio's own hum is not in the way
 let going = false;
-export async function go(hz, extra = {}, use) {
+export async function go(hz, extra = {}, use, jump = false) {
   const old = dial();
   if (!(hz > 0) || going) return false;
   if (Math.abs(hz - 1090e6) < 2e6 && !use && state.status?.adsb.radio) { select(state.status.adsb.radio); return true; }
@@ -154,7 +182,11 @@ export async function go(hz, extra = {}, use) {
       if (!r || !has(r) && !await move(r, beside(r, hz), !free)) return false;
     } finally { going = false; }
   }
-  const sound = selected && r.id !== selected && (playing(selected) || lent[selected]);
+  const sound = !jump && selected && r.id !== selected && (playing(selected) || lent[selected]), d = dial(r.id);
+  if (jump) {
+    if (selected) lent[selected] = 0;
+    if (d.freq !== hz) { if (covers(r, d.freq)) hold(r.id); else if (r.id !== selected) quiet(r.id); }
+  }
   went = performance.now();
   if (r.id !== selected) { if (sound) quiet(selected); select(r.id); }
   set(c); scope.show(hz);
@@ -164,15 +196,10 @@ export async function go(hz, extra = {}, use) {
 function quiet(id) { if (playing(id)) audio.set(own[id], false); if (lent[id]) audio.set(lent[id], false); lent[id] = 0; }
 export const vfo = () => active && (adsb(current() || {}) ? 1090e6 : dial()?.freq);
 export const radio = () => selected;
-export const sounding = () => { const id = Object.keys(own).find(k => playing(k)), d = id && dial(id); return d ? { id: own[id], freq: d.freq, mode: modes[d.mode].name } : null; };
 export const whole = () => scope.setView(0, 1e12);
 export const look = (lo, hi) => { const r = current(); if (scope.frame && r && covers(r, (lo + hi) / 2, hi - lo)) scope.setView(lo, hi); else soon = [lo, hi]; };
 let soon = null; // a view to open as soon as the radio's spectrum arrives
 export const round = hz => { const s = usual(hz).step; return Math.round(Math.round(hz / s) * s); };
-// silence ends the VFO's sound. Nothing may keep playing on a closed page.
-let open = false;
-export function room(v) { open = v; if (!v) for (const r of state.radios) quiet(r.id); }
-
 function snap(hz) {
   const near = saved().map(r => r.freq).concat(places().map(p => p[0])).filter(f => Math.abs(scope.x(f) - scope.x(hz)) < 7).sort((a, b) => Math.abs(a - hz) - Math.abs(b - hz))[0];
   const s = bandAt(hz) === bandAt(dial().freq) ? dial().step : usual(hz).step;
@@ -344,7 +371,7 @@ function pointing() {
     act = null; scope.drag = false;
     text($('scope-hint'), '');
     if (adsb(current())) return;
-    if (!a.moved && (a.kind === 'plot' || a.kind === 'low' || a.kind === 'high')) tune(snap(scope.hz(x)));
+    if (!a.moved && (a.kind === 'plot' || a.kind === 'low' || a.kind === 'high')) tune(snap(scope.hz(x)), false);
     else if (a.moved && Math.abs(a.over || 0) > scope.frame.rate * .02) move(current(), moveTo(a.over)).then(ok => { if (ok) { went = 0; settle(current()); drawAll(); retune(); } });
   };
   c.onpointercancel = () => { act = null; scope.drag = false; text($('scope-hint'), ''); };

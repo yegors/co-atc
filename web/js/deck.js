@@ -11,7 +11,8 @@ const unread = {}, units = () => {
   // Main channels, and others while they are monitored. The Radios page has all.
   const g = Map.groupBy(state.receivers.filter(r => !r.temp && (!r.minor || audio.listening.has(r.id))), r => r.group || 'Other');
   for (const l of g.values()) l.sort((a, b) => a.freq - b.freq);
-  return [...g];
+  const free = state.receivers.filter(r => r.temp && audio.temp.has(r.id) && audio.listening.has(r.id)); // from the dial of the Radios page
+  return [...g, ...(free.length ? [['Receiver', free]] : [])];
 };
 export const short = hz => mhz(hz).replace(/0$/, '');
 const snr = r => Math.max(0, r.signal - r.noise);
@@ -116,11 +117,11 @@ export function start() {
   $('comms-close').onclick = () => toggle(open);
   const loud = () => {
     for (const v of document.querySelectorAll('.master')) { v.value = audio.volume; v.style.setProperty('--v', audio.volume / v.max); v.classList.toggle('muted', audio.muted); }
-    for (const b of document.querySelectorAll('.mute')) { b.setAttribute('aria-pressed', audio.muted); b.title = b.ariaLabel = audio.muted ? 'Sound on' : 'Mute'; b.replaceChildren(icon(audio.muted ? 'mute' : 'sound')); }
+    for (const b of document.querySelectorAll('.master-mute')) { b.setAttribute('aria-pressed', audio.muted); b.title = b.ariaLabel = audio.muted ? 'Sound on' : 'Mute'; b.replaceChildren(icon(audio.muted ? 'mute' : 'sound')); }
     for (const o of document.querySelectorAll('.loud')) text(o, audio.muted ? 'Muted' : `${Math.round(audio.volume * 100)}%`);
   };
   for (const v of document.querySelectorAll('.master')) v.oninput = () => audio.setVolume(+v.value);
-  for (const b of document.querySelectorAll('.mute')) b.onclick = () => audio.mute();
+  for (const b of document.querySelectorAll('.master-mute')) b.onclick = () => audio.mute();
   on('volume', loud); loud();
 }
 export const closeComms = () => open ? (toggle(open), true) : false;

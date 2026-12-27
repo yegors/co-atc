@@ -7,6 +7,7 @@ import { bandAt } from './waterfall.js';
 import { go } from './radios.js';
 
 const SANS = 'B612, system-ui, sans-serif';
+export const stations = new Map(); // frequency → call sign from RDS
 let key = '', sock = null, shape = '', names = new Set(), since = 0;
 const about = [
   [.19, .535, 'AM carrier keyed with a Morse ident', 'NDB, airport locators'], [.535, 1.705, 'AM, 10 kHz channels', 'Broadcast'], [2.85, 22, 'USB, SELCAL', 'Oceanic control, VOLMET, HFDL'],
@@ -44,6 +45,7 @@ function station(box, m, hz) {
     shape = 'fm';
     box.replaceChildren(el('h3', { id: 'mn-name', 'data-term': 'rds' }), el('p', { id: 'mn-text', class: 'song' }), el('p', { id: 'mn-facts' }), el('canvas', { id: 'mn-mpx', 'data-tip': 'Baseband 0 to 80 kHz: mono, 19 kHz pilot, stereo difference, RDS' }));
   }
+  if (m?.call) stations.set(hz, m.call);
   // Some stations send the song in pieces where their name belongs.
   if (m?.name) names.add(m.name);
   text($('mn-name'), m?.call || (names.size === 1 && performance.now() - since > 12e3 ? m?.name : '') || `${mhz(hz, 1)} FM`);

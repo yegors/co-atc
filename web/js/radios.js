@@ -88,7 +88,7 @@ function drawTabs() {
 async function assign(k) {
   const hz = views[k][4], r = await which(`Radio for ${views[k][0]}`, hz);
   if (!r) return;
-  if (k === 'airband' ? await change(r, { auto: true }, true) : k === 'adsb' ? await toAdsb(r) : await receiver.go(hz, {}, r)) { receiver.select(r.id); stand(k); }
+  if (k === 'airband' ? await change(r, { auto: true }, true) : k === 'adsb' ? await toAdsb(r) : await receiver.go(hz, {}, r, true)) { receiver.select(r.id); stand(k); }
 }
 async function openBand(s) {
   const k = { AIRBAND: 'airband', VDL2: 'datalink', 'ADS-B': 'adsb' }[s[3]];
@@ -96,8 +96,9 @@ async function openBand(s) {
   await tuneTo((store('last') || {})[s[3]] || s[6] * 1e6);
 }
 // tuneTo puts the receiver on a frequency, unless no radio may go there.
-export async function tuneTo(hz) {
-  if (!await receiver.go(hz)) return;
+// jump: it is another place, so what is heard goes on. use: on this radio.
+export async function tuneTo(hz, jump = true, use) {
+  if (!await receiver.go(hz, {}, use, jump)) return;
   if (!active) location.hash = 'radios';
   fits();
 }
@@ -118,7 +119,8 @@ const other = (r, hz) => state.radios.some(o => o !== r && running(o) && covers(
 export function losses(r, c) {
   const next = { ...r, ...c, ...(c.auto ? { freq: 125.9e6 } : {}) }, off = c.enabled === false;
   const lost = saved().filter(x => !x.minor && x.source === r.id && (off || !covers(next, x.freq, 8000)) && !other(r, x.freq));
-  return [lost.length && (lost.length === 1 ? `the channel ${lost[0].name} ${mhz(lost[0].freq)}` : `${lost.length} main channels`), running(r) && isAdsb(r) && (off || !covers(next, 1090e6, 2e6)) && 'aircraft reception'].filter(Boolean).join(' and ');
+  const heard = !running(r) ? [] : receiver.sounds().filter(x => x.radio === r.id && !(x.dial && r.id === receiver.radio()) && (off || !covers(next, x.freq)));
+  return [lost.length && (lost.length === 1 ? `the channel ${lost[0].name} ${mhz(lost[0].freq)}` : `${lost.length} main channels`), running(r) && isAdsb(r) && (off || !covers(next, 1090e6, 2e6)) && 'aircraft reception', heard.length && `what you hear on ${heard.map(x => mhz(x.freq)).join(' and ')}`].filter(Boolean).join(' and ');
 }
 // change alters the radio itself. If that takes something off the air, it asks.
 export async function change(r, c, asked) {
@@ -296,7 +298,7 @@ export function edit(r) {
 export function show(v) {
   if (v === active) return;
   active = v;
-  receiver.room(v); receiver.show(v); band.show(v); sound.show(v); stand(stage);
+  receiver.show(v); band.show(v); sound.show(v); stand(stage);
   if (wanted) go(wanted); else if (v) fits();
   wanted = '';
 }

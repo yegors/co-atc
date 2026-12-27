@@ -94,7 +94,7 @@
   <footer id="deck" aria-label="Radio">
     <div id="units"></div>
     <section class="unit" id="advisory" hidden><button type="button" class="main" id="ask-open"><span class="lamp"></span><span class="what"><b>Advisory</b><small>hold Space to talk</small></span></button><button id="talk" type="button" class="more" title="Hold to talk" aria-label="Hold to talk"></button></section>
-    <div class="vol"><button type="button" class="mute tool"></button><input class="master" type="range" min="0" max="1.5" step="0.01" aria-label="Volume"></div>
+    <div class="vol"><button type="button" class="master-mute tool"></button><input class="master" type="range" min="0" max="1.5" step="0.01" aria-label="Volume"></div>
   </footer>
 </main>
 
@@ -178,7 +178,7 @@
     <i class="split" data-size="--desk" data-of="desk" data-dir="y" data-from="end"></i>
     <div id="desk">
       <section id="sig" aria-label="Signal">
-        <header><h2>Signal</h2><span id="s-of"></span><span id="s-lamp" class="tune" data-term="squelch"></span></header>
+        <header><h2>Signal</h2><span id="s-of"></span><span id="s-lamp" class="tune" data-term="squelch"></span><button id="sig-fold" type="button" class="tool"></button></header>
         <ul id="ms-facts" class="only-adsb" data-term="adsb"></ul>
         <div id="smeter" class="tune" data-term="snr">
           <p><b id="s-text"></b><small>dB SNR</small></p>
@@ -189,10 +189,10 @@
         <div id="scopes" class="tune"><figure><figcaption>Channel</figcaption><canvas id="channel" role="img" aria-label="Spectrum of the tuned channel"></canvas></figure><figure><figcaption>Audio</figcaption><canvas id="sound" role="img" aria-label="Spectrum of the audio"></canvas></figure></div>
       </section>
       <section id="au" aria-label="Sound">
-        <header><h2>Sound</h2><button id="mute-all" type="button" title="Stop monitoring every channel">Stop all</button></header>
+        <header><h2>Sound</h2><span id="au-n"></span><button id="mute-all" type="button" title="Stop monitoring every channel">Stop all</button></header>
         <div id="now"><b id="now-name"></b><span id="now-who"></span><canvas id="now-trace" aria-hidden="true"></canvas></div>
         <ul id="ears" aria-label="Monitored channels"></ul>
-        <div id="master"><button type="button" class="mute"></button><input class="master" type="range" min="0" max="1.5" step="0.01" aria-label="Master volume"><output class="loud"></output></div>
+        <div id="master"><button type="button" class="master-mute"></button><input class="master" type="range" min="0" max="1.5" step="0.01" aria-label="Master volume"><output class="loud"></output></div>
       </section>
     </div>
   </aside>
