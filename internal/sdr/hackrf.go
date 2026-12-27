@@ -69,7 +69,11 @@ func (d *hackrf) Info() Info { return d.info }
 func (d *hackrf) Caps() Caps {
 	return Caps{
 		MinFreq: 1e6, MaxFreq: 6e9,
-		Rates: []uint32{2e6, 4e6, 5e6, 8e6, 10e6, 12e6, 12.5e6, 15e6, 16e6, 16.2e6, 16.384e6, 17.28e6, 18e6, 20e6},
+		// Faster than this its processor is late now and then, and 16 or 32
+		// samples vanish without a sign: 45 times a second at 17.28 MS/s. Every
+		// time the phase of all signals jumps, which roughens voices and
+		// breaks data.
+		Rates: []uint32{2e6, 4e6, 5e6, 8e6, 10e6, 12e6, 12.5e6, 15e6, 16e6, 16.2e6, 16.384e6},
 		Gains: []Gain{
 			{Name: "lna", Min: 0, Max: 40, Step: 8, Default: 16, Unit: "dB"},
 			{Name: "vga", Min: 0, Max: 62, Step: 2, Default: 20, Unit: "dB"},

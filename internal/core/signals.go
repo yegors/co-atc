@@ -62,14 +62,15 @@ type datalog struct {
 }
 
 // wants tells the radios on autopilot about the data channels. Together they
-// are worth less than two voices.
+// are worth a little more than a second antenna for the seven voices that a
+// 15 MHz window has to give up for them, and far less than any voice.
 func (a *App) wants() []radio.Want {
 	if !a.Settings().Datalink.Enabled {
 		return nil
 	}
 	out := make([]radio.Want, len(dataChannels))
 	for i, f := range dataChannels {
-		out[i] = radio.Want{Freq: float64(f), Width: dataWidth, Value: 1}
+		out[i] = radio.Want{Freq: float64(f), Width: dataWidth, Value: 1.2}
 	}
 	return out
 }

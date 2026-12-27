@@ -11,8 +11,11 @@ type Want struct {
 	Freq  float64
 	Width float64
 	Value float64 // of being heard at all
-	Also  float64 // of being heard by one more radio
+	Voice bool    // several radios together hear it better
 	Radio string  // only this one will do
+	// Ears says how well single radios hear it, in dB above the average one.
+	Ears map[string]float64
+	New  bool // the radios have not been compared yet
 }
 
 // slot is a radio that may be moved, or that stays and only counts.
@@ -29,6 +32,8 @@ const (
 	step    = 50e3  // centres are round numbers
 	spur    = 40e3  // receivers have a false signal in the middle
 	loyalty = 0.5   // a radio moves only if it is worth it
+	perDB   = 0.7   // what a decibel is worth; a voice is worth 10
+	curious = 2     // for a chance to compare radios
 	patient = 40    // seconds a move waits for a conversation to end
 	calm    = 3     // seconds the wish for a move must last
 	airband = 118e6 // for people who have no channels yet
@@ -36,21 +41,29 @@ const (
 
 func worth(slots []slot, wants []Want) float64 {
 	total := 0.0
-	for _, w := range wants {
-		n := 0
+	for i := range wants {
+		w := &wants[i]
+		n, power := 0, 0.0
 		for _, s := range slots {
 			d := math.Abs(w.Freq - s.center)
 			if d+w.Width/2 > s.reach || w.Radio != "" && w.Radio != s.id {
 				continue
 			}
-			n++
 			if d < spur {
 				total -= w.Value / 4
 			}
-			if n == 1 {
-				total += w.Value
-			} else if n == 2 {
-				total += w.Also
+			if n++; w.Voice || n == 1 {
+				power += math.Pow(10, w.Ears[s.id]/10)
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		total += w.Value
+		if w.Voice {
+			total += perDB * 10 * math.Log10(power)
+			if n > 1 && w.New {
+				total += curious
 			}
 		}
 	}
@@ -126,15 +139,12 @@ func (m *Manager) arrange() {
 	busy := map[string]bool{}
 	for _, rx := range m.allReceivers() {
 		s := rx.Status()
-		w := Want{Freq: float64(s.Freq), Width: s.Mode.Span(s.Width), Value: 10, Radio: s.Radio}
-		if s.Mode == "am" {
-			w.Also = 2
+		w := Want{Freq: float64(s.Freq), Width: s.Mode.Span(s.Width), Value: 10, Radio: s.Radio, Voice: s.Mode == "am" && s.Radio == ""}
+		if w.Voice {
+			w.Ears, w.New = m.ears.at(s.Freq)
 		}
 		if s.Temp { // someone is listening to it right now
 			w.Value = 60
-		}
-		if s.Radio != "" {
-			w.Also = 0
 		}
 		wants = append(wants, w)
 		if s.Open {

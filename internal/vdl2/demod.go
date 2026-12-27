@@ -211,6 +211,9 @@ func (d *Demod) read(p float64) (b Burst, end int, ok bool) {
 	}
 	phase, rate, amp := cmplx.Phase(ref), turn, cmplx.Abs(ref)/float64(len(unique)+1)
 	last := sum & 7
+	first := last
+	var raw []complex128 // symbols before the phase is taken out
+	var meant []float64  // phase the oscillators had, as far as each symbol tells
 	lfsr := uint16(0x6959)
 	need := 25
 	errs, n := 0.0, 0
@@ -223,8 +226,11 @@ func (d *Demod) read(p float64) (b Burst, end int, ok bool) {
 		near := int(math.Round(cmplx.Phase(v)/(math.Pi/4))) & 7
 		b.Points = append(b.Points, v)
 		e := cmplx.Phase(v * step(-near))
+		turned := phase + rate*float64(k)
+		raw = append(raw, v*cmplx.Rect(1, turned))
+		meant = append(meant, turned+e)
 		// Follow what is left of the frequency error and the drift of the phase.
-		phase += e * .12
+		phase += e * .3
 		rate += e * .002
 		phase -= e * .002 * float64(k)
 		amp *= 1 + .05*(cmplx.Abs(v)-1)
@@ -245,8 +251,56 @@ func (d *Demod) read(p float64) (b Burst, end int, ok bool) {
 			need = 25 + 8*coded((l+7)/8)
 		}
 	}
+	if need > 25 {
+		b.Bits, errs = again(b.Points, raw, meant, first)
+	}
 	b.Error = math.Sqrt(errs / float64(max(n, 1)))
 	return b, int(at + float64(len(unique)+1+n)*perSym), true
+}
+
+// again decides every symbol a second time, now that the phase is known
+// before and after it. The phase of a radio that loses a few samples jumps, which
+// no loop follows in time.
+func again(points, raw []complex128, meant []float64, first int) (bits []byte, errs float64) {
+	const reach = 7
+	smooth := make([]float64, len(raw))
+	for pass := 0; pass < 2; pass++ {
+		for i := range raw {
+			// A straight line through the neighbours, read off at i.
+			var w0, w1, w2, y0, y1 float64
+			for k := max(0, i-reach); k <= min(len(raw)-1, i+reach); k++ {
+				if k == i {
+					continue // a symbol must not vouch for itself
+				}
+				x := float64(k - i)
+				w := 1 - math.Abs(x)/(reach+1)
+				w0, w1, w2 = w0+w, w1+w*x, w2+w*x*x
+				y0, y1 = y0+w*meant[k], y1+w*x*meant[k]
+			}
+			smooth[i] = (w2*y0 - w1*y1) / (w0*w2 - w1*w1)
+		}
+		errs = 0
+		for i, v := range raw {
+			points[i] = v * cmplx.Rect(1, -smooth[i])
+			near := int(math.Round(cmplx.Phase(points[i]) / (math.Pi / 4)))
+			e := cmplx.Phase(points[i] * step(-near))
+			meant[i] = smooth[i] + e
+			errs += e * e
+		}
+	}
+	lfsr := uint16(0x6959)
+	last := first
+	for _, v := range points {
+		near := int(math.Round(cmplx.Phase(v)/(math.Pi/4))) & 7
+		t := tribit[(near-last)&7]
+		last = near
+		for i := 2; i >= 0; i-- {
+			bit := byte((lfsr ^ lfsr>>14) & 1)
+			lfsr = lfsr>>1 | uint16(bit)<<14
+			bits = append(bits, byte(t>>i&1)^bit)
+		}
+	}
+	return bits, errs
 }
 
 // length is the number of data bits announced in the header: 17 bits, lowest

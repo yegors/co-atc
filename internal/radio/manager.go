@@ -41,12 +41,13 @@ type Manager struct {
 	OnReceiver func(ReceiverStatus)
 	// Wants lists what else is worth receiving, for radios on autopilot.
 	Wants   func() []Want
+	ears    ears
 	moveKey string // the move being considered
 	moveAge int    // seconds
 }
 
 func NewManager(st *store.Store, log *slog.Logger) *Manager {
-	return &Manager{log: log, store: st, radios: map[string]*Radio{}, receivers: map[int]*Receiver{}, nextID: 1, OnReceiver: func(ReceiverStatus) {}}
+	return &Manager{log: log, store: st, radios: map[string]*Radio{}, receivers: map[int]*Receiver{}, nextID: 1, ears: ears{list: map[uint64]*ear{}}, OnReceiver: func(ReceiverStatus) {}}
 }
 
 // Start loads saved settings and runs until ctx ends. Wait blocks until every
@@ -74,6 +75,34 @@ func (m *Manager) Start(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	if err := m.store.Each(kindEars, func(id string, raw []byte) error {
+		var x ear
+		f, err := strconv.ParseUint(id, 10, 64)
+		if err == nil && json.Unmarshal(raw, &x) == nil && x.Gain != nil && x.Count != nil {
+			m.ears.list[f] = &x
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	m.wg.Add(1)
+	go func() { // compare the radios whenever somebody speaks
+		defer m.wg.Done()
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			for _, rx := range m.allReceivers() {
+				if s := rx.Status(); s.Open && len(s.Antennas) > 1 {
+					m.ears.learn(m.store, s.Freq, s.Antennas)
+				}
+			}
+		}
+	}()
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()

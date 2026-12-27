@@ -16,8 +16,8 @@ import "math"
 // The phase is read from the carrier with a filter that looks both ways in
 // time, so there is no loop that has to lock first. The first syllable is as
 // clean as the last. The filter is only a few milliseconds long, because the
-// oscillator of a cheap radio wobbles: that of a HackRF by half a radian at 60
-// to 250 Hz.
+// phase of a cheap radio is not steady: a HackRF run too fast loses samples, and
+// each loss is a jump.
 const (
 	seekSize  = 512 // samples in one look at the spectrum: 32 ms
 	seekLimit = 3500.0
