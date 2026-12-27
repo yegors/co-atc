@@ -38,6 +38,11 @@ type Service struct {
 	mu   sync.Mutex
 	last Report
 
+	nearMu sync.Mutex
+	near   []Station
+	nearAt time.Time
+	nearID string
+
 	// Airport names the station; empty pauses fetching.
 	Airport func() string
 	Updated func(Report)
@@ -83,6 +88,56 @@ func (s *Service) Run(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// Station is another airport's current report.
+type Station struct {
+	Ident    string   `json:"ident"`
+	Lat      float64  `json:"lat"`
+	Lon      float64  `json:"lon"`
+	METAR    string   `json:"metar"`
+	Category string   `json:"category,omitempty"`
+	WindDir  *float64 `json:"wind_dir,omitempty"`
+	WindKt   *float64 `json:"wind_kt,omitempty"`
+	GustKt   *float64 `json:"gust_kt,omitempty"`
+}
+
+// Nearby returns the reports of airports within a few degrees. They are only
+// fetched when someone asks, at most every ten minutes.
+func (s *Service) Nearby(ctx context.Context, lat, lon float64) ([]Station, error) {
+	s.nearMu.Lock()
+	defer s.nearMu.Unlock()
+	if s.Airport() == "" {
+		return []Station{}, nil
+	}
+	id := s.Airport()
+	if s.near != nil && id == s.nearID && time.Since(s.nearAt) < 10*time.Minute {
+		return s.near, nil
+	}
+	var m []struct {
+		ID   string   `json:"icaoId"`
+		Lat  float64  `json:"lat"`
+		Lon  float64  `json:"lon"`
+		Raw  string   `json:"rawOb"`
+		Cat  string   `json:"fltCat"`
+		Dir  any      `json:"wdir"`
+		Kt   *float64 `json:"wspd"`
+		Gust *float64 `json:"wgst"`
+	}
+	u := fmt.Sprintf("https://aviationweather.gov/api/data/metar?format=json&bbox=%.2f,%.2f,%.2f,%.2f", lat-2.5, lon-3.5, lat+2.5, lon+3.5)
+	if err := get(ctx, u, &m); err != nil {
+		return nil, err
+	}
+	out := []Station{}
+	for _, o := range m {
+		st := Station{Ident: o.ID, Lat: o.Lat, Lon: o.Lon, METAR: o.Raw, Category: o.Cat, WindKt: o.Kt, GustKt: o.Gust}
+		if d, ok := o.Dir.(float64); ok {
+			st.WindDir = &d
+		}
+		out = append(out, st)
+	}
+	s.near, s.nearAt, s.nearID = out, time.Now(), id
+	return out, nil
 }
 
 var client = &http.Client{Timeout: 15 * time.Second}

@@ -15,20 +15,35 @@ type ReceiverConfig struct {
 	Group   string   `json:"group"`
 	Freq    uint64   `json:"freq"`
 	Mode    dsp.Mode `json:"mode"`
+	Width   float64  `json:"width,omitempty"` // filter in hertz; 0 = usual for the mode
 	Squelch float64  `json:"squelch"`         // dB above noise; 0 = always open
 	Radio   string   `json:"radio,omitempty"` // empty = any radio that covers it
 	Temp    bool     `json:"temp,omitempty"`  // not saved; removed when unused
 	Text    bool     `json:"text"`            // transcribe, if transcription is on
 }
 
-// Audio is 20 ms of sound from one receiver.
+// Audio is 20 ms of sound from one receiver: 320 samples, or 960 for
+// broadcast FM.
 type Audio struct {
 	Receiver int
 	Open     bool
 	PCM      []int16
 }
 
-// AudioFrame is the number of samples in one Audio.
+// Speech returns the sound at dsp.AudioRate whatever the mode.
+func (a Audio) Speech() []int16 {
+	const k = dsp.MusicRate / dsp.AudioRate
+	if len(a.PCM) <= AudioFrame {
+		return a.PCM
+	}
+	out := make([]int16, len(a.PCM)/k)
+	for i := range out {
+		out[i] = int16((int(a.PCM[k*i]) + int(a.PCM[k*i+1]) + int(a.PCM[k*i+2])) / k)
+	}
+	return out
+}
+
+// AudioFrame is the number of samples in 20 ms of speech.
 const AudioFrame = dsp.AudioRate / 50
 
 // settling is how long, in milliseconds, a receiver stays silent after moving
@@ -42,6 +57,7 @@ type Receiver struct {
 	voice  *dsp.Voice
 	noise  dsp.NoiseMeter
 	radio  *Radio // current source
+	tap    *bandTap
 	detach func()
 
 	pcm      []float32
@@ -67,7 +83,36 @@ type ReceiverStatus struct {
 }
 
 func newReceiver(cfg ReceiverConfig, onSwitch func(ReceiverStatus)) *Receiver {
-	return &Receiver{cfg: cfg, voice: dsp.NewVoice(cfg.Mode, cfg.Squelch), subs: map[chan Audio]struct{}{}, onSwitch: onSwitch, idle: time.Now()}
+	return &Receiver{cfg: cfg, voice: dsp.NewVoice(cfg.Mode, cfg.Width, cfg.Squelch), subs: map[chan Audio]struct{}{}, onSwitch: onSwitch, idle: time.Now()}
+}
+
+// retune changes frequency, name or squelch without interrupting the sound.
+// It reports false if the change needs a new signal path.
+func (rx *Receiver) retune(c ReceiverConfig) bool {
+	rx.mu.Lock()
+	old, r, tap := rx.cfg, rx.radio, rx.tap
+	if r == nil || tap == nil || old.Mode != c.Mode || old.Width != c.Width || c.Radio != "" && c.Radio != r.ID {
+		rx.mu.Unlock()
+		return false
+	}
+	rx.mu.Unlock()
+	if !r.Covers(float64(c.Freq), c.Mode.Span(c.Width)) {
+		return false
+	}
+	r.taps.Lock() // before rx.mu, in the order samples arrive
+	defer r.taps.Unlock()
+	rx.mu.Lock()
+	defer rx.mu.Unlock()
+	rx.cfg = c
+	if c.Mode != dsp.WFM {
+		rx.voice.Squelch = c.Squelch
+	}
+	if c.Freq != old.Freq {
+		tap.freq = float64(c.Freq)
+		rx.noise = dsp.NoiseMeter{}
+		rx.age = max(0, min(rx.age, settling-110)) // until the noise is measured again
+	}
+	return true
 }
 
 // attach moves the receiver to a radio, or off air if r is nil.
@@ -79,9 +124,13 @@ func (rx *Receiver) attach(r *Radio) {
 	}
 	detach := rx.detach
 	rx.radio, rx.detach = r, nil
-	rx.voice = dsp.NewVoice(rx.cfg.Mode, rx.cfg.Squelch)
+	rx.voice = dsp.NewVoice(rx.cfg.Mode, rx.cfg.Width, rx.cfg.Squelch)
 	rx.noise = dsp.NoiseMeter{}
 	rx.age = 0
+	rx.tap = nil
+	if rx.cfg.Temp { // someone is turning the dial and wants to hear it now
+		rx.age = settling - 250
+	}
 	cfg := rx.cfg
 	changed := rx.wasOpen
 	rx.wasOpen = false
@@ -97,8 +146,8 @@ func (rx *Receiver) attach(r *Radio) {
 	if r == nil {
 		return
 	}
-	pass := cfg.Mode.Passband()
-	d := r.addBand(&bandTap{
+	pass := cfg.Mode.Span(cfg.Width)
+	tap := &bandTap{
 		freq: float64(cfg.Freq), rate: cfg.Mode.ChannelRate(), pass: min(pass*1.7, float64(cfg.Mode.ChannelRate())*0.9),
 		fn: rx.samples,
 		frame: func(x []complex64, rate int, offset float64) {
@@ -108,9 +157,10 @@ func (rx *Receiver) attach(r *Radio) {
 			}
 			rx.mu.Unlock()
 		},
-	})
+	}
+	d := r.addBand(tap)
 	rx.mu.Lock()
-	rx.detach = d
+	rx.detach, rx.tap = d, tap
 	rx.mu.Unlock()
 }
 
@@ -126,14 +176,15 @@ func (rx *Receiver) samples(z []complex64) {
 		clear(rx.pcm[had:])
 	}
 	rx.anyOpen = rx.anyOpen || open
-	if len(rx.pcm) < AudioFrame {
+	frame := rx.cfg.Mode.OutRate() / 50
+	if len(rx.pcm) < frame {
 		rx.mu.Unlock()
 		return
 	}
 	a := Audio{Receiver: rx.cfg.ID, Open: rx.anyOpen}
 	if len(rx.subs) > 0 {
-		a.PCM = make([]int16, AudioFrame)
-		for i, v := range rx.pcm[:AudioFrame] {
+		a.PCM = make([]int16, frame)
+		for i, v := range rx.pcm[:frame] {
 			a.PCM[i] = int16(math.Round(float64(v) * 32000))
 		}
 		for ch := range rx.subs {
@@ -143,7 +194,7 @@ func (rx *Receiver) samples(z []complex64) {
 			}
 		}
 	}
-	rx.pcm = append(rx.pcm[:0], rx.pcm[AudioFrame:]...)
+	rx.pcm = append(rx.pcm[:0], rx.pcm[frame:]...)
 	if rx.anyOpen {
 		rx.lastOpen = time.Now()
 	}

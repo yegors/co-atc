@@ -120,7 +120,7 @@ func (l *Log) follow(ctx context.Context, rx *radio.Receiver) {
 			if pcm == nil {
 				start = time.Now()
 			}
-			pcm = append(pcm, a.PCM...)
+			pcm = append(pcm, a.Speech()...)
 			if a.Open {
 				if spoken%(200*time.Millisecond) == 0 {
 					s := rx.Status()

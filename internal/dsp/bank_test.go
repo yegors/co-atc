@@ -79,7 +79,7 @@ func testAMVoice(t *testing.T, err float64) {
 	b, _ := NewBank(rate)
 	s, _ := NewSlice(rate, AudioRate, 12000)
 	s.SetOffset(offset)
-	v := NewVoice(AM, 6)
+	v := NewVoice(AM, 0, 6)
 	var nm NoiseMeter
 	var audio []float32
 	openAt, closedAfter := -1, -1
@@ -149,7 +149,7 @@ func BenchmarkBank18M16Voices(b *testing.B) {
 	for i := range sl {
 		sl[i], _ = NewSlice(18000000, AudioRate, 12000)
 		sl[i].SetOffset(float64(i-8) * 1e6)
-		vo[i] = NewVoice(AM, 6)
+		vo[i] = NewVoice(AM, 0, 6)
 	}
 	var out []float32
 	b.ResetTimer()

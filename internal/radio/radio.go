@@ -30,6 +30,17 @@ type Config struct {
 	Label   string         `json:"label"`
 	Antenna string         `json:"antenna"`  // what is connected; shown to users
 	TCPPort int            `json:"tcp_port"` // rtl_tcp compatible server, 0 = off
+	VFO     *VFO           `json:"vfo,omitempty"`
+}
+
+// VFO is how a radio was last used for listening. Each radio remembers its
+// own, so switching between them changes nothing.
+type VFO struct {
+	Freq    uint64   `json:"freq"`
+	Mode    dsp.Mode `json:"mode"`
+	Width   float64  `json:"width"` // 0 = usual for the mode
+	Squelch float64  `json:"squelch"`
+	Step    uint32   `json:"step"` // hertz per click of the dial
 }
 
 // Health describes how the radio is doing right now.
@@ -350,6 +361,7 @@ type Change struct {
 	Label   *string        `json:"label"`
 	Antenna *string        `json:"antenna"`
 	TCPPort *int           `json:"tcp_port"`
+	VFO     *VFO           `json:"vfo"`
 	Who     string         `json:"who"` // must match the reservation, if any
 }
 
@@ -385,6 +397,12 @@ func (r *Radio) apply(c Change) (Config, error) {
 	}
 	if c.TCPPort != nil {
 		next.TCPPort = *c.TCPPort
+	}
+	if c.VFO != nil {
+		if !c.VFO.Mode.Valid() || c.VFO.Freq > 6e9 || !(c.VFO.Squelch >= 0 && c.VFO.Squelch <= 60) || !(c.VFO.Width >= 0 && c.VFO.Width < 1e6) {
+			return r.cfg, errors.New("vfo needs freq in hertz, a known mode, and squelch 0-60 dB")
+		}
+		next.VFO = c.VFO
 	}
 	if len(r.caps.Rates) > 0 {
 		for name := range c.Gains {

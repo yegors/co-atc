@@ -92,6 +92,13 @@ type Aircraft struct {
 	Runway     string    `json:"runway,omitempty"`
 }
 
+// PhaseChange is the start of a flight phase.
+type PhaseChange struct {
+	At     time.Time `json:"at"`
+	Phase  string    `json:"phase"`
+	Runway string    `json:"runway,omitempty"`
+}
+
 type cprAt struct {
 	c  modes.CPR
 	at time.Time
@@ -126,6 +133,7 @@ type target struct {
 	messages    int
 	first, seen time.Time
 	points      []Point
+	history     []PhaseChange
 	phase       string
 	phaseSince  time.Time
 	runway      string
@@ -498,6 +506,16 @@ func (t *Tracker) Get(addr uint32) (Aircraft, []Point, bool) {
 	return t.snapshot(a, time.Now()), append([]Point(nil), a.points...), true
 }
 
+// Phases returns the flight phases an aircraft went through, oldest first.
+func (t *Tracker) Phases(addr uint32) []PhaseChange {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if a := t.targets[addr]; a != nil {
+		return append([]PhaseChange{}, a.history...)
+	}
+	return []PhaseChange{}
+}
+
 // Changes returns aircraft with news since the last call, and those dropped.
 // New positions and phases are reported at once, the rest once a second.
 func (t *Tracker) Changes() (changed []Aircraft, gone []string) {
@@ -521,6 +539,9 @@ func (t *Tracker) SetPhase(hex, phase, runway string, since time.Time) {
 	defer t.mu.Unlock()
 	if a := t.targets[addr]; a != nil && (a.phase != phase || a.runway != runway) {
 		a.phase, a.runway, a.phaseSince, a.dirty, a.urgent = phase, runway, since, true, true
+		if a.history = append(a.history, PhaseChange{since, phase, runway}); len(a.history) > 50 {
+			a.history = a.history[1:]
+		}
 	}
 }
 

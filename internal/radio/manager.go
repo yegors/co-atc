@@ -167,7 +167,7 @@ func (m *Manager) plan() {
 		rx.mu.Unlock()
 		var best *Radio
 		for _, r := range radios {
-			if cfg.Radio != "" && cfg.Radio != r.ID || !r.Covers(float64(cfg.Freq), cfg.Mode.Passband()) {
+			if cfg.Radio != "" && cfg.Radio != r.ID || !r.Covers(float64(cfg.Freq), cfg.Mode.Span(cfg.Width)) {
 				continue
 			}
 			if r == cur {
@@ -254,7 +254,7 @@ func (m *Manager) Tune(id string, c Change) (Status, error) {
 	r.mu.Lock()
 	temporary := r.saved != nil
 	if temporary { // names and ports are not part of the borrowed state
-		r.saved.Label, r.saved.Antenna, r.saved.TCPPort = cfg.Label, cfg.Antenna, cfg.TCPPort
+		r.saved.Label, r.saved.Antenna, r.saved.TCPPort, r.saved.VFO = cfg.Label, cfg.Antenna, cfg.TCPPort, cfg.VFO
 		cfg = *r.saved
 	}
 	r.mu.Unlock()
@@ -308,13 +308,12 @@ func (m *Manager) Release(id string) (Status, error) {
 }
 
 // WatchSpectrum subscribes to a radio's display frames.
-func (m *Manager) WatchSpectrum(id string) (<-chan Spectrum, func(), error) {
+func (m *Manager) WatchSpectrum(id string) (*View, error) {
 	r, err := m.Radio(id)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	ch, stop := r.viewer.subscribe()
-	return ch, stop, nil
+	return r.viewer.subscribe(), nil
 }
 
 // Receivers returns the state of every receiver.
@@ -352,6 +351,9 @@ func (m *Manager) SaveReceiver(c ReceiverConfig) (ReceiverStatus, error) {
 	if c.Name == "" {
 		c.Name = strconv.FormatFloat(float64(c.Freq)/1e6, 'f', 3, 64)
 	}
+	if c.Width != 0 {
+		c.Width = c.Mode.Width(c.Width)
+	}
 	m.mu.Lock()
 	old := m.receivers[c.ID]
 	if c.ID != 0 && old == nil {
@@ -370,7 +372,7 @@ func (m *Manager) SaveReceiver(c ReceiverConfig) (ReceiverStatus, error) {
 		m.receivers[c.ID] = rx
 	}
 	m.mu.Unlock()
-	if old != nil { // keep listeners; rebuild the signal path
+	if old != nil && !old.retune(c) { // keep listeners; rebuild the signal path
 		m.planning.Lock()
 		old.attach(nil)
 		old.mu.Lock()

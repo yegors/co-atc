@@ -73,11 +73,16 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		return struct {
 			traffic.Aircraft
-			Path Track `json:"path"`
-		}{ac, compact(points)}, nil
+			Path   Track                 `json:"path"`
+			Phases []traffic.PhaseChange `json:"phases"`
+		}{ac, compact(points), a.Traffic.Phases(addr)}, nil
 	})
 	get("/api/area", func(*http.Request) (any, error) { return a.Area(), nil })
 	get("/api/weather", func(*http.Request) (any, error) { return a.Weather.Report(), nil })
+	get("/api/weather/nearby", func(r *http.Request) (any, error) {
+		home := a.Area().Home
+		return a.Weather.Nearby(r.Context(), home.Lat, home.Lon)
+	})
 	get("/api/events", func(r *http.Request) (any, error) { return a.History.Events(page(r)) })
 	get("/api/transmissions", func(r *http.Request) (any, error) {
 		list, err := a.History.Transmissions(page(r))

@@ -191,6 +191,11 @@ func (s *Server) iq(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Center-Freq", strconv.FormatUint(st.Center, 10))
 	h.Set("X-Sample-Rate", strconv.FormatUint(uint64(st.Rate), 10))
 	h.Set("X-Format", st.Format)
+	var end <-chan time.Time
+	if n := num("seconds"); n > 0 { // a recording of limited length
+		end = time.After(time.Duration(min(n, 3600)) * time.Second)
+		h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s_%d_%d.%s"`, st.Radio, st.Center, st.Rate, st.Format))
+	}
 	rc := http.NewResponseController(w)
 	if rc.Flush() != nil {
 		return
@@ -203,6 +208,8 @@ func (s *Server) iq(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-end:
+			return
 		case <-idle.C: // the radio went away or moved elsewhere
 			return
 		case b := <-st.C:
@@ -214,16 +221,23 @@ func (s *Server) iq(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// spectrum sends binary frames: uint32 centre in kHz, uint32 rate, then one
-// byte per bin, lowest frequency first, in half dB above -140 dBFS.
+// spectrum sends binary frames, little-endian: float64 lowest and highest
+// frequency shown, float64 centre and rate of the radio, uint32 number of
+// bins, the bins, and 512 bins of the whole window. Bins are bytes, lowest
+// frequency first, in half dB above -140 dBFS. {"lo":…,"hi":…} zooms.
 func (s *Server) spectrum(w http.ResponseWriter, r *http.Request) {
-	ch, stop, err := s.radios.WatchSpectrum(r.PathValue("id"))
+	view, err := s.radios.WatchSpectrum(r.PathValue("id"))
 	if err != nil {
 		reply(w, nil, err)
 		return
 	}
-	defer stop()
-	c, gone := s.socket(w, r, nil)
+	defer view.Close()
+	c, gone := s.socket(w, r, func(b []byte) {
+		var q struct{ Lo, Hi float64 }
+		if json.Unmarshal(b, &q) == nil {
+			view.Zoom(q.Lo, q.Hi)
+		}
+	})
 	if c == nil {
 		return
 	}
@@ -232,11 +246,14 @@ func (s *Server) spectrum(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-gone:
 			return
-		case f := <-ch:
-			b := make([]byte, 8, 8+len(f.Bins))
-			binary.LittleEndian.PutUint32(b, uint32(f.Center/1000))
-			binary.LittleEndian.PutUint32(b[4:], f.Rate)
-			if write(c, websocket.BinaryMessage, append(b, f.Bins...)) != nil {
+		case f := <-view.C:
+			b := make([]byte, 0, 36+len(f.Bins)+len(f.Overview))
+			for _, v := range []float64{f.Lo, f.Hi, float64(f.Center), float64(f.Rate)} {
+				b = binary.LittleEndian.AppendUint64(b, math.Float64bits(v))
+			}
+			b = binary.LittleEndian.AppendUint32(b, uint32(len(f.Bins)))
+			b = append(append(b, f.Bins...), f.Overview...)
+			if write(c, websocket.BinaryMessage, b) != nil {
 				return
 			}
 		}
@@ -386,12 +403,12 @@ func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
 			stop()
 		}
 	}()
-	buf := make([]byte, 4+2*radio.AudioFrame)
 	for {
 		select {
 		case <-gone:
 			return
 		case a := <-merged:
+			buf := make([]byte, 4+2*len(a.PCM))
 			binary.LittleEndian.PutUint32(buf, uint32(a.Receiver))
 			for i, v := range a.PCM {
 				binary.LittleEndian.PutUint16(buf[4+2*i:], uint16(v))
@@ -449,7 +466,7 @@ func (s *Server) wav(w http.ResponseWriter, r *http.Request) {
 			}
 			select {
 			case a := <-ch:
-				for i, v := range a.PCM {
+				for i, v := range a.Speech() {
 					mix[i] += int32(v)
 				}
 			default:

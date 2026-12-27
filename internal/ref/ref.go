@@ -165,6 +165,8 @@ type Area struct {
 	Home    Airport   `json:"home"`
 	Nearby  []Airport `json:"nearby"`
 	Navaids []Navaid  `json:"navaids"`
+	// Declination is the angle from true to magnetic north, east positive.
+	Declination float64 `json:"declination"`
 }
 
 var ErrUnknownAirport = errors.New("unknown airport")
@@ -218,10 +220,15 @@ func Around(ident string, nm float64) (Area, error) {
 			p.Frequencies = append(p.Frequencies, Frequency{strings.Clone(get("type")), strings.Clone(get("description")), num(get("frequency_mhz"))})
 		}
 	})
+	nearest := 200.0
 	table(assets.Navaids, func(get func(string) string) {
 		n := Navaid{strings.Clone(get("ident")), strings.Clone(get("name")), strings.Clone(get("type")), num(get("frequency_khz")), num(get("latitude_deg")), num(get("longitude_deg"))}
-		if Distance(a.Home.Lat, a.Home.Lon, n.Lat, n.Lon) < nm {
+		d := Distance(a.Home.Lat, a.Home.Lon, n.Lat, n.Lon)
+		if d < nm {
 			a.Navaids = append(a.Navaids, n)
+		}
+		if v := get("magnetic_variation_deg"); v != "" && d < nearest {
+			nearest, a.Declination = d, num(v)
 		}
 	})
 	sort.Slice(a.Nearby, func(i, j int) bool { return a.Nearby[i].Ident < a.Nearby[j].Ident })
