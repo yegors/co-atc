@@ -18,7 +18,7 @@ curl -sN 'http://radio02:8000/api/iq?freq=128.8e6&rate=48000&format=cf32' > slic
 
 | Parameter | Meaning |
 |---|---|
-| `radio` | `airspy`, `hackrf`, `rtlsdr`, or a full id. Optional if `freq` is given |
+| `radio` | `airspy`, `hackrf`, `rtlsdr`, or a full id, which is required if there are several of a kind (here `rtlsdr-1090` and `rtlsdr-1`). Optional if `freq` is given |
 | `freq` | Centre in Hz (`1090e6` works). Default: the radio's centre |
 | `rate` | Samples/s, a multiple of 1000 with no prime factors above 5 once divided by 500. Default: the radio's full rate |
 | `format` | `cs16` (default), `cs8`, `cu8`, `cf32`; interleaved I/Q, little-endian |

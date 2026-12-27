@@ -2,6 +2,7 @@ package beacon
 
 import (
 	"math"
+	"math/cmplx"
 	"math/rand"
 	"testing"
 )
@@ -69,5 +70,45 @@ func TestILS(t *testing.T) {
 	New().Process(z, func(r Reading) { last = r })
 	if last.Kind != "ils" || last.DDM == nil || math.Abs(*last.DDM-.1) > .005 {
 		t.Errorf("got %+v", last)
+	}
+}
+
+// A beacon as heard on the air: the two sides of the reference lean apart, and
+// a reflection may bring a second bearing.
+func TestVORSidesAndReflection(t *testing.T) {
+	const lean, noise = 6.0, 1.1 // noise for 40 dB of carrier in 1 Hz
+	rng := rand.New(rand.NewSource(3))
+	for _, ghost := range []float64{0, .15} {
+		z := make([]complex64, 12*Rate)
+		for i := range z {
+			tm := float64(i) / Rate
+			turn := 2 * math.Pi * 30 * tm
+			ref := func(deg float64) float64 {
+				return 2*math.Pi*9960*tm + 16*math.Sin(turn+deg*math.Pi/180)
+			}
+			v := complex(1+.3*math.Cos(turn), 0)
+			for _, p := range [][2]float64{{240, .15}, {157, ghost}} {
+				v += cmplx.Rect(p[1], ref(p[0]+lean)) + cmplx.Rect(p[1], -ref(p[0]-lean))
+			}
+			z[i] = complex64(v + complex(rng.NormFloat64()*noise, rng.NormFloat64()*noise))
+		}
+		var last Reading
+		given := 0
+		r := New()
+		r.Process(z, func(x Reading) {
+			last = x
+			if x.Radial != nil {
+				given++
+			}
+		})
+		if ghost > 0 {
+			if given > 2 {
+				t.Errorf("two equal bearings, but one was given %d times", given)
+			}
+			continue
+		}
+		if last.Radial == nil || math.Abs(*last.Radial-240) > 2.5 {
+			t.Errorf("radial %v, want 240 (%+v)", last.Radial, last)
+		}
 	}
 }

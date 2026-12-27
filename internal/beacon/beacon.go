@@ -37,12 +37,18 @@ type Reading struct {
 // whose frequency swings by 480 Hz, 30 times a second. Comparing the signal
 // with that whole pattern, turned to every possible angle, finds the bearing
 // of beacons that are far too weak for a receiver that needs to hear the tone.
+//
+// The tone lies on both sides of the carrier. The two are compared separately,
+// because on the air they do not always add up: a real beacon, weakly heard,
+// had them 12 degrees apart, evenly about the true bearing. A
+// second bearing that fits nearly as well means a reflection, and then none is
+// given. Both were present there on one antenna, 80 degrees apart.
 type Reader struct {
 	buf   []complex64
 	fft   *dsp.FFT
 	win   []float32
 	n     int64
-	fit   [120]float64
+	fit   [2][120]float64 // for the part above the carrier and the part below
 	count float64
 	kind  string
 	since int
@@ -150,12 +156,12 @@ func (r *Reader) second(z []complex64) Reading {
 		}
 	}
 	audio := make([]float64, low)
-	sub := make([]complex128, low)
+	var sub [2][]complex128
+	sub[0], sub[1] = make([]complex128, low), make([]complex128, low)
 	for i, c := range car {
 		u := cmplx.Conj(c) / complex(real(c)*real(c)+imag(c)*imag(c)+1e-30, 0)
 		audio[i] = real(mid[i]*u) - 1
-		// The tone at 9960 Hz lies on both sides of the carrier.
-		sub[i] = up[i]*u + cmplx.Conj(down[i]*u)
+		sub[0][i], sub[1][i] = up[i]*u, cmplx.Conj(down[i]*u)
 	}
 	tone := func(hz float64) complex128 {
 		var a complex128
@@ -167,11 +173,11 @@ func (r *Reader) second(z []complex64) Reading {
 	v30 := tone(30)
 	out.Var, out.M90, out.M150 = cmplx.Abs(v30), cmplx.Abs(tone(90)), cmplx.Abs(tone(150))
 
-	pattern := func(deg float64) float64 {
+	pattern := func(side int, deg float64) float64 {
 		var a complex128
 		at, step := (30*(t0+1.5/low)+deg/360)*float64(len(swing)), 30.0/low*float64(len(swing))
 		at = math.Mod(at, float64(len(swing))) + float64(len(swing))
-		for _, v := range sub {
+		for _, v := range sub[side] {
 			a += v * swing[int(at)%len(swing)]
 			at += step
 		}
@@ -180,31 +186,25 @@ func (r *Reader) second(z []complex64) Reading {
 	// How well every bearing fits, averaged over the last seconds: the beacon
 	// does not move, so what is steady is real.
 	vari := cmplx.Phase(v30) * 180 / math.Pi
-	var fit [120]float64
-	for i := range fit {
-		p := pattern(vari + float64(3*i))
-		fit[i] = p * p
-	}
-	order := fit
-	sort.Float64s(order[:])
-	for i := range fit { // noise alone now has a median of 1
-		fit[i] /= order[60] + 1e-30
-	}
 	r.count = math.Min(r.count+1, 120)
-	best = 0
-	for i := range fit {
-		r.fit[i] += (fit[i] - r.fit[i]) / r.count
-		if r.fit[i] > r.fit[best] {
-			best = i
+	for side := range r.fit {
+		var fit [120]float64
+		for i := range fit {
+			p := pattern(side, vari+float64(3*i))
+			fit[i] = p * p
+		}
+		order := fit
+		sort.Float64s(order[:])
+		for i := range fit { // noise alone now has a median of 1
+			fit[i] /= order[60] + 1e-30
+			r.fit[side][i] += (fit[i] - r.fit[side][i]) / r.count
 		}
 	}
-	peak := r.fit[best]
-	l, h := r.fit[(best+119)%120], r.fit[(best+1)%120]
-	rad := math.Mod(3*(float64(best)+.5*(l-h)/(l-2*peak+h))+360, 360)
-	out.Ref = pattern(vari+rad) / low
+	rad, lean, peak, rival := bearing(&r.fit)
+	out.Ref = (pattern(0, vari+rad+lean) + pattern(1, vari+rad-lean)) / low
 	r.key(audio, t0)
 	switch {
-	case out.Var > .15 && out.Var < .6 && peak > 1.44+9.5/math.Sqrt(math.Ceil(r.count/4)):
+	case out.Var > .15 && out.Var < .6 && peak > 1.44+9.5/math.Sqrt(math.Ceil(r.count/4)) && rival-1.44 < .5*(peak-1.44):
 		r.kind, r.since = "vor", 0
 		out.Radial = &rad
 		out.Quality = math.Min(1, peak/30)
@@ -223,6 +223,42 @@ func (r *Reader) second(z []complex64) Reading {
 	}
 	out.Kind = r.kind
 	return out
+}
+
+// bearing finds the angle that suits both sides best, allowing them to lean
+// apart evenly by up to 9 degrees each way, and how well the best quite
+// different angle does.
+func bearing(fit *[2][120]float64) (deg, lean, peak, rival float64) {
+	var sum [120]float64
+	var lag [120]int
+	for i := range sum {
+		for d := -3; d <= 3; d++ {
+			if v := (fit[0][(i+d+120)%120] + fit[1][(i-d+120)%120]) / 2; v > sum[i] {
+				sum[i], lag[i] = v, d
+			}
+		}
+	}
+	best := 0
+	for i := range sum {
+		if sum[i] > sum[best] {
+			best = i
+		}
+	}
+	for i := range sum {
+		if d := (i - best + 120) % 120; d > 8 && d < 112 {
+			rival = math.Max(rival, sum[i])
+		}
+	}
+	// Between the 3 degree steps: each side's own top.
+	top := func(f *[120]float64, k int) float64 {
+		l, m, h := f[(k+119)%120], f[(k+120)%120], f[(k+1)%120]
+		if c := l - 2*m + h; c < 0 {
+			return 3 * (float64(k) + math.Max(-.5, math.Min(.5, .5*(l-h)/c)))
+		}
+		return 3 * float64(k)
+	}
+	a, b := top(&fit[0], best+lag[best]), top(&fit[1], best-lag[best])
+	return math.Mod((a+b)/2+360, 360), (a - b) / 2, sum[best], rival
 }
 
 /* ---- Morse ---- */

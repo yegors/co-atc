@@ -31,7 +31,7 @@ It needs no other software: no readsb, rtl_airband, SoapySDR, ffmpeg or web serv
 |---|---|
 | HackRF One, Airspy R2 | in daily use |
 | RTL-SDR with R820T/R860 tuner | in daily use for ADS-B |
-| RTL-SDR Blog V4 (R828D) | from 500 kHz, HF included; written from the maker's driver, not yet tried on the hardware |
+| RTL-SDR Blog V4 (R828D) | works at VHF since 2026-12-27; from 500 kHz, but HF not yet tried |
 
 Receive only: there is no code that transmits, and antenna power (bias tee) is always off. Linux only, because it talks to the kernel's USB interface directly.
 
