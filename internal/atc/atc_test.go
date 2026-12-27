@@ -203,3 +203,36 @@ func TestRestartDuringDeparture(t *testing.T) {
 		t.Errorf("%+v", u)
 	}
 }
+
+// Position lost on short final: still an approach, then a landing.
+func TestPositionLostOnFinal(t *testing.T) {
+	s := newSim(t)
+	d, h := 8.0, 2600.0
+	for ; h > 350; d, h = d-.035, h-11 {
+		s.step("24L", d, 569+h, 125, -660, p(false), false)
+	}
+	s.want(Approach, "24L")
+	r := s.runway("24L")
+	lat, lon := ref.Project(r.Lat, r.Lon, r.Course+180, d)
+	last := s.now
+	for i := 0; i < 40; i++ {
+		s.now = s.now.Add(time.Second)
+		seen := s.now
+		if i > 15 {
+			seen = last.Add(16 * time.Second) // then silence
+		}
+		s.update(traffic.Aircraft{Hex: "c01234", Callsign: "ACA123", Lat: &lat, Lon: &lon, PosAt: last, Seen: seen, GS: p(125.), Track: p(r.Course), OnGround: p(false),
+			Distance: p(ref.Distance(s.home.Lat, s.home.Lon, lat, lon)), VRate: p(-660), Alt: p(int(569 + h))})
+		if i < 30 {
+			s.want(Approach, "24L")
+		}
+	}
+	for i := 0; i < 10; i++ {
+		s.now = s.now.Add(time.Second)
+		s.update(traffic.Aircraft{Hex: "c01234", PosAt: last, Seen: last.Add(16 * time.Second)})
+	}
+	s.want(Landed, "24L")
+	if k := s.kinds(); len(k) != 1 || k[0] != "landing 24L" {
+		t.Error(k)
+	}
+}

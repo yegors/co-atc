@@ -54,6 +54,15 @@ func Lookup(addr uint32) (Airframe, bool) {
 
 type Airline struct{ Name, Radio string }
 
+// corrections replace entries that are out of date in the OpenFlights list.
+var corrections = map[string]Airline{
+	"ROU": {"Air Canada Rouge", "ROUGE"},
+	"POE": {"Porter Airlines", "PORTER"},
+	"SWR": {"Swiss", "SWISS"},
+	"PDT": {"Piedmont Airlines", "PIEDMONT"},
+	"LXJ": {"Flexjet", "FLEXJET"},
+}
+
 var airlines = sync.OnceValue(func() map[string]Airline {
 	m := map[string]Airline{}
 	r := csv.NewReader(strings.NewReader(assets.Airlines))
@@ -66,6 +75,9 @@ var airlines = sync.OnceValue(func() map[string]Airline {
 			}
 		}
 		if err != nil && f == nil {
+			for code, a := range corrections {
+				m[code] = a
+			}
 			return m
 		}
 	}

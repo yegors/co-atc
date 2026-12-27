@@ -61,3 +61,9 @@ func BenchmarkLookup(b *testing.B) {
 		Lookup(uint32(i*7919) & 0xffffff)
 	}
 }
+
+func TestCorrectedAirline(t *testing.T) {
+	if a, ok := AirlineOf("ROU1833"); !ok || a.Name != "Air Canada Rouge" || a.Radio != "ROUGE" {
+		t.Errorf("%+v", a)
+	}
+}

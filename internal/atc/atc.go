@@ -369,6 +369,12 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 		}
 	}
 
+	// A position that has just been lost says nothing new: aircraft on short
+	// final would otherwise turn into passing traffic before they land.
+	if !pos && len(f.samples) > 0 && now.Sub(f.samples[len(f.samples)-1].at) < time.Minute {
+		return
+	}
+
 	phase, runway := Enroute, ""
 	here := !f.tookOff.IsZero() && now.Sub(f.tookOff) < 30*time.Minute
 	within := pos && *a.Distance < terminalNM

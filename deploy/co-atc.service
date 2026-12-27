@@ -1,0 +1,14 @@
+[Unit]
+Description=co-atc radio and ATC station
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/home/wattatc/co-atc/bin/co-atc -listen :8000 -data /home/wattatc/co-atc/data
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+User=wattatc
+
+[Install]
+WantedBy=multi-user.target

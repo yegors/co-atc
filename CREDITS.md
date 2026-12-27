@@ -1,0 +1,19 @@
+# Credits
+
+All code here is our own. These projects were studied for how the hardware behaves and which techniques work; none of their code is included. Comments in the source say what was learned where.
+
+| Project | License | What we learned |
+|---|---|---|
+| [readsb](https://github.com/wiedehopf/readsb) and dump1090 | GPL-3.0 | five sample phases at 2.4 MS/s; trusting addresses heard before |
+| [stream1090](https://github.com/mgrone/stream1090) | GPL-3.0 | judging messages by parity rather than preamble shape |
+| [RTLSDR-Airband](https://github.com/rtl-airband/RTLSDR-Airband) | GPL-2.0 | many channels from one FFT; squelch behaviour |
+| [librtlsdr](https://gitea.osmocom.org/sdr/rtl-sdr) | GPL-2.0 | RTL2832U and R820T registers |
+| [libhackrf](https://github.com/greatscottgadgets/hackrf), [libairspy](https://github.com/airspy/airspyone_host) | BSD-style | device commands |
+
+**Specifications:** J. Sun, [The 1090 Megahertz Riddle](https://mode-s.org/1090mhz/); ICAO Annex 10 Volume IV; [Mapbox Vector Tile 2.1](https://github.com/mapbox/vector-tile-spec).
+
+**Data built in:** aircraft register from [tar1090-db](https://github.com/wiedehopf/tar1090-db); airports, runways, frequencies and navaids from [OurAirports](https://ourairports.com/data/) (public domain); airlines from [OpenFlights](https://openflights.org/data) (ODbL).
+
+**Online, all optional:** map by [OpenFreeMap](https://openfreemap.org) © [OpenMapTiles](https://www.openmaptiles.org/), data from [OpenStreetMap](https://www.openstreetmap.org/copyright); weather by [aviationweather.gov](https://aviationweather.gov); notices by [Windy](https://www.windy.com); aircraft by [adsb.lol](https://adsb.lol) (ODbL).
+
+**Libraries:** [gorilla/websocket](https://github.com/gorilla/websocket), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite).

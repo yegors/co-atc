@@ -215,4 +215,13 @@ Learned on the way:
 - The HackRF silently loses 1.2% of samples at 18 MS/s when the 1090 dongle shares its USB bus. 17.28 MS/s is clean. Such losses are now measured and shown.
 - The HackRF's clock is about 22.5 ppm off, 3 kHz at airband. That is corrected per radio, and each AM transmission is tracked.
 
-**Not done:** 24-hour runs, comparison with `rtl_airband` on the same recording, ADS-B decoding, transcription, map and flight logic, history, OpenAPI description.
+**2026-12-26, later: whole system running, old program removed from the branch**
+
+- **ADS-B:** on a 50 s recording, 15,148 messages against `readsb`'s 15,160, and 3% more of the DF17 position and identity messages. Positions, altitudes and codes agree aircraft by aircraft.
+- **Added:** live picture, phases, runways in use, events, history, transmission log with replay, transcription, assistant, weather, internet fallback for aircraft, HTTPS, new interface with its own map renderer.
+- **Services** `readsb`, `tar1090`, `graphs1090`, `rtl-airband` are off and disabled, still installed.
+- The CARTO map used before now demands an API key, so the map uses OpenFreeMap.
+
+**Not carried over from the old version:** simulated aircraft; AI extraction of clearances and the alerts built on it (it was switched off in the settings).
+
+**Not done:** runs of 24 hours and 7 days; recovery from unplugging a radio; comparison with `rtl_airband` on the same recording; the assistant and transcription against the real OpenAI service; internet audio streams; replay of past traffic on the map (the data is stored and in the API); Prometheus metrics and an OpenAPI description.

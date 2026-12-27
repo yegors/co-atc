@@ -1,4 +1,4 @@
-# Radio API
+# LAN API
 
 For any program on the LAN, including other Claude sessions. Base address: `http://radio02:8000` (or `http://192.168.1.60:8000`). No login. Panel: open the base address in a browser.
 
@@ -50,7 +50,42 @@ curl -X DELETE http://radio02:8000/api/radios/airspy/reservation   # when done
 - `GET /api/audio.wav?rx=1,2` or `?group=Tower`: continuous 16 kHz WAV for VLC, ffmpeg or a transcriber.
 - `WS /api/audio`: send `{"listen":[1,2]}`; receive a `uint32` receiver id plus 20 ms of 16-bit PCM, only while someone is speaking.
 
+## Aircraft
+
+- `GET /api/aircraft`: everything in range. Missing fields are unknown, not zero. Units: feet, knots, ft/min, nautical miles, degrees (`track` true, `heading` magnetic).
+- `GET /api/aircraft/{hex}`: one aircraft with its whole `path`: `[unix seconds, lat, lon, altitude, ground speed]`.
+- `phase`: `parked`, `taxi`, `takeoff`, `climb`, `departure`, `cruise`, `enroute`, `arrival`, `approach`, `landed`, `new`. `runway` is set when known.
+- `GET /api/events?limit=&before=&q=`: take-offs, landings, go-arounds, emergencies. `inferred` means concluded from the path, not received directly.
+- `GET /api/status`, `/api/area` (airport, runways, navaids), `/api/weather`.
+- Beast format on TCP port 30005, for programs that expect readsb or dump1090.
+
+## Transmissions
+
+- `GET /api/transmissions?limit=&before=&q=`: who spoke when, on which channel, with `text` and linked `aircraft` if transcribed.
+- `GET /api/transmissions/{id}/audio`: WAV, while `audio` is true (roughly the last 50 minutes of speech).
+
+## History
+
+Kept for 7 days.
+
+- `GET /api/history/tracks?from=&to=&hex=`: tracks by aircraft. Times as unix seconds or RFC 3339; default the last 10 minutes, at most 24 hours per request.
+- `GET /api/history/flights?q=&limit=`: visits by callsign, registration, type or address.
+
 ## Live events
 
-- `WS /api/live`: JSON `{type, data}`. `receiver` when one opens or closes, `receivers` 4 times a second, `radios` once a second.
-- `WS /api/radios/{id}/spectrum`: binary, about 15 per second. `uint32` centre in kHz, `uint32` rate, then one byte per bin (dBFS = value/2 - 140).
+`WS /api/live` sends JSON `{"type":…, "data":…}`. It starts with a snapshot of everything, and sends a new one if you fell behind.
+
+| Type | When |
+|---|---|
+| `aircraft` | `{full, changed:[…], gone:[hex…]}`; new positions within 0.1 s. `full` replaces all |
+| `event`, `runways` | as they happen |
+| `transmission` | when it ends, and again when its text arrives (same `id`) |
+| `receiver` | a channel opens or closes |
+| `receivers`, `radios` | 4 times a second, once a second |
+| `status`, `weather`, `area`, `settings` | on change; `status` every 2 s |
+
+`WS /api/radios/{id}/spectrum`: binary, about 15 per second. `uint32` centre in kHz, `uint32` rate, then one byte per bin (dBFS = value/2 - 140).
+
+## Settings
+
+`GET /api/settings`; `PATCH /api/settings/{station|adsb|weather|speech|assistant}` with only the fields to change. Applied at once. Keys can be set but are never returned.

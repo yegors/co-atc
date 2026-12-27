@@ -1,128 +1,44 @@
-# CLAUDE.md - Co-ATC Project Guide
+# co-atc
 
-## Project Overview
+One Go program that runs the SDRs, decodes aircraft and voice, applies ATC logic, stores history and serves the web interface. README.md says what it does; docs/overhaul_plan.md has the decisions, measurements and progress.
 
-Co-ATC is an AI-enhanced aircraft monitoring system for air traffic control operations. It provides real-time airspace monitoring, AI-powered voice assistant, transcription of ATC communications, and intelligent alert systems. **Local/network use only - not internet-facing.**
-
-## Quick Reference
-
-### Build & Run
-
-```powershell
-# Build (Windows - always use this, not 'go run')
-.\build_windows.ps1
-
-# Run
-.\bin\co-atc.exe
-
-# With custom config
-.\bin\co-atc.exe -config configs/config.toml
-```
+## Commands
 
 ```bash
-# Build (macOS)
-./build_mac.sh
-
-# Build (Linux)
-./build_linux.sh
-
-# Run
-./bin/co-atc
+go vet ./... && go test ./...
+go build -o bin/co-atc ./cmd/co-atc && sudo systemctl restart co-atc    # this machine runs it live
+journalctl -u co-atc -f
 ```
 
-### Key URLs (default)
+The web files are built into the binary, so UI changes need a build too. There is no JavaScript build step.
 
-- Web UI: `http://localhost:8080`
-- API: `http://localhost:8080/api/v1/`
-- WebSocket: `ws://localhost:8080/ws`
+## Layout
 
-## Tech Stack
+| Path | Job |
+|---|---|
+| `internal/usb`, `internal/sdr` | Linux USB access; one driver per radio |
+| `internal/dsp` | FFT, channelizer, demodulators, squelch |
+| `internal/radio` | device manager, receivers, spectrum, raw IQ, rtl_tcp |
+| `internal/modes`, `internal/adsb` | 1090 MHz demodulator and message decoding; connecting it to a radio; Beast output |
+| `internal/traffic` | live picture of aircraft, position checks, track thinning |
+| `internal/atc` | phases, runways, events, finding callsigns in speech |
+| `internal/comms` | transmission log, replay, transcription |
+| `internal/assistant` | bridge to the OpenAI Realtime API |
+| `internal/history`, `internal/store` | batched history; settings |
+| `internal/ref`, `assets` | airports, runways, registers, built in |
+| `internal/weather`, `internal/cloud` | internet sources, all optional |
+| `internal/core` | connects everything; settings; assistant tools |
+| `internal/server` | HTTP and WebSocket API |
+| `web` | interface: plain ES modules on canvas |
 
-**Backend:** Go 1.23.2, chi/v5 router, SQLite (pure Go), Gorilla WebSocket, zap logging, TOML config
+## Rules
 
-**Frontend:** Alpine.js, Leaflet.js, Tailwind CSS, Web Audio API
-
-**AI:** OpenAI Whisper (transcription), GPT-4 (post-processing), Realtime API (voice assistant)
-
-## Project Structure
-
-```
-cmd/server/main.go          # Entry point
-internal/
-  adsb/                     # Aircraft tracking (ADS-B data)
-  api/                      # HTTP routes and handlers
-  audio/                    # Audio processing (SRT, FFmpeg)
-  atcchat/                  # Voice assistant (OpenAI Realtime)
-  config/                   # TOML configuration
-  frequencies/              # Radio frequency management
-  simulation/               # Simulated aircraft
-  storage/sqlite/           # Database layer
-  templating/               # AI context aggregation
-  transcription/            # Whisper transcription
-  weather/                  # METAR/TAF/NOTAM
-  websocket/                # Real-time broadcasting
-www/                        # Frontend (Alpine.js SPA)
-assets/                     # Static data (airlines, airports, runways)
-prompts/                    # AI system prompts
-configs/config.toml         # Configuration file
-data/                       # SQLite databases (auto-created)
-docs/                       # Documentation
-```
-
-## Key Patterns
-
-### Service Architecture
-- Each domain is a self-contained service with dependency injection
-- Context-aware for graceful shutdown
-- Concurrent goroutines for real-time operations
-
-### Real-time Data Flow
-1. ADS-B Client → Service → Change Detector → WebSocket → Frontend
-2. Audio Stream → Transcription → OpenAI Whisper → SQLite → WebSocket
-
-### Flight Phases
-10-phase system: NEW, TAX, T/O, CLB, DEP, CRZ, ARR, APP, T/D, UNK
-
-### Database
-- Daily rotation: `data/co-atc-YYYY-MM-DD.db`
-- Pure Go SQLite (no CGO)
-
-## Development Guidelines
-
-### Backend
-- Use PowerShell terminal commands (Windows dev environment)
-- Build via `build_windows.ps1`, never `go run`
-- Update `docs/api_spec.md` when changing APIs
-- Clean up duplicate/dead code
-
-### Frontend
-- Use Tailwind CSS classes over custom CSS
-- Follow Alpine.js patterns
-- Dark theme with green highlights
-- No rebuild needed for frontend-only changes
-
-### Documentation
-- Keep `docs/project_progress.md` as working memory
-- Update README.md after major features
-
-## Important Files
-
-- `configs/config.toml.example` - Config template with documentation
-- `docs/api_spec.md` - API endpoint documentation
-- `docs/technical_docs.md` - Architecture details
-- `.roorules` - Project conventions
-- `prompts/*.txt` - AI system prompts
-
-## Testing
-
-No automated test suite. Test manually:
-- API: curl/Postman for endpoints
-- Frontend: Browser testing
-- Config validation runs on startup
-
-## Notes
-
-- **No authentication** - development/hobby project
-- AI features require OpenAI API key in config
-- Frontend served from `www/` directory
-- WebSocket change detection reduces bandwidth ~95%
+- `radio` and below know nothing of aircraft; `atc` knows nothing of samples. They meet in `core`.
+- Nothing that handles live data may wait for a client, the disk or the internet. Queues are bounded and drop.
+- Unknown is `nil`, never zero. Every value has a receive time.
+- Receive only. No transmit code; bias tee stays off.
+- Do not copy code from GPL projects. Credit ideas in a comment and in CREDITS.md.
+- No runtime dependencies on other programs, CDNs or config files.
+- Never return an API key from the API, print it or log it. `configs/config.toml` is from the old version and holds real keys.
+- Do not spend the user's OpenAI credit for testing: use a stand-in server, as the tests do.
+- API changes go into docs/radio_api.md.
