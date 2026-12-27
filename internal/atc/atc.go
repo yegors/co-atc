@@ -57,6 +57,8 @@ type flight struct {
 	lowest    float64 // lowest height during this approach
 	ident     string  // last emergency reported
 	lostDone  bool
+	guessed   bool // the landing was concluded, not seen
+	guessedAt time.Time
 	still     time.Time // when it stopped moving
 }
 
@@ -183,7 +185,7 @@ func (l *Logic) set(f *flight, phase, runway string, now time.Time) {
 
 type trend struct {
 	climb  float64 // ft/min
-	close  float64 // kt towards the station, negative if leaving
+	close  float64 // kt towards the airport, negative if leaving
 	known  bool
 	closes bool // close is known
 }
@@ -212,6 +214,7 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 		// to land when it vanished has landed.
 		if f.phase == Approach && !f.lostDone && f.lowest < 900 && now.Sub(f.landed) > 5*time.Minute {
 			f.lostDone, f.landed, f.airborne, f.grounded = true, now, false, true
+			f.guessed, f.guessedAt = true, now
 			rwy := f.runway
 			l.used(rwy, a.Hex, "landing", now)
 			say("landing", rwy, fmt.Sprintf("%s landed on runway %s", Label(*a), rwy), true)
@@ -223,13 +226,18 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 
 	// Position and height, only if they are current.
 	pos := a.Lat != nil && now.Sub(a.PosAt) < 20*time.Second
-	var height float64
+	// Miles from the airport. a.Distance counts from the antenna, which may be
+	// somewhere else entirely.
+	var dist, height float64
+	if a.Lat != nil {
+		dist = ref.Distance(l.home.Lat, l.home.Lon, *a.Lat, *a.Lon)
+	}
 	hasHeight := a.Alt != nil
 	if hasHeight {
 		height = l.agl(*a.Alt)
 	}
 	if pos && (len(f.samples) == 0 || a.PosAt.After(f.samples[len(f.samples)-1].at)) {
-		s := sample{at: a.PosAt, dist: *a.Distance, hasAlt: hasHeight}
+		s := sample{at: a.PosAt, dist: dist, hasAlt: hasHeight}
 		if hasHeight {
 			s.alt = float64(*a.Alt)
 		}
@@ -238,7 +246,7 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 			f.samples = f.samples[1:]
 		}
 	}
-	near := pos && *a.Distance < 5
+	near := pos && dist < 5
 	t := f.trend(a)
 
 	// Ground or air. Without a clear statement the previous state stands; a
@@ -264,7 +272,8 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 					rwy = r
 				}
 			}
-			if near || rwy != "" {
+			// One that was already concluded is not told twice.
+			if told := f.guessed && now.Sub(f.guessedAt) < 5*time.Minute; !told && (near || rwy != "") {
 				l.used(rwy, a.Hex, "landing", now)
 				text := Label(*a) + " landed"
 				if rwy != "" {
@@ -274,7 +283,7 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 			}
 			l.set(f, Landed, rwy, now)
 		}
-		f.airborne, f.grounded = false, true
+		f.airborne, f.grounded, f.guessed = false, true, false
 		if speed >= 2 {
 			f.still = time.Time{}
 		} else if f.still.IsZero() {
@@ -319,6 +328,10 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 	trk, hasTrack := track()
 	if f.grounded {
 		f.grounded, f.airborne = false, true
+		if f.guessed && now.Sub(f.guessedAt) < 2*time.Minute { // still on final after all
+			l.set(f, Approach, f.runway, now)
+			return
+		}
 		if near {
 			rwy := f.runway
 			if hasTrack {
@@ -334,8 +347,11 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 
 	if hasHeight && pos && hasTrack {
 		// First seen just after take-off: antennas often miss the ground part.
-		if f.phase == New && f.tookOff.IsZero() && height < 2500 && t.known && t.climb > 400 && *a.Distance < 6 {
-			if r, _ := l.lineUp(*a.Lat, *a.Lon, trk, true); r != "" {
+		// Altitude is often received before the first position, so the aircraft
+		// may already count as en route.
+		if (f.phase == New || f.phase == Enroute) && f.tookOff.IsZero() && height < 2500 && t.known && t.climb > 400 && dist < 6 {
+			r, _ := l.lineUp(*a.Lat, *a.Lon, trk, true)
+			if r != "" || dist < 4 && t.climb > 700 && t.closes && t.close < -60 { // or already turned
 				departedHere(r, true)
 				return
 			}
@@ -377,7 +393,7 @@ func (l *Logic) judge(a *traffic.Aircraft, f *flight, now time.Time, say func(st
 
 	phase, runway := Enroute, ""
 	here := !f.tookOff.IsZero() && now.Sub(f.tookOff) < 30*time.Minute
-	within := pos && *a.Distance < terminalNM
+	within := pos && dist < terminalNM
 	switch {
 	case hasHeight && *a.Alt >= cruiseFt:
 		phase = Cruise

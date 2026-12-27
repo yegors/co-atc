@@ -29,6 +29,12 @@ func newSim(t *testing.T) *sim {
 	return &sim{t: t, l: NewLogic(area.Home), home: area.Home, now: time.Unix(1.8e9, 0)}
 }
 
+// fromAntenna is what the tracker reports. The antenna need not stand at the
+// airport, so nothing here may take it for the distance to the airport.
+func (s *sim) fromAntenna(lat, lon float64) float64 {
+	return ref.Distance(s.home.Lat+.15, s.home.Lon, lat, lon)
+}
+
 func (s *sim) runway(name string) ref.Runway {
 	for _, r := range s.home.Runways {
 		if r.Name == name {
@@ -45,7 +51,7 @@ func (s *sim) step(rwy string, before, alt, gs float64, vrate int, ground *bool,
 	lat, lon := ref.Project(r.Lat, r.Lon, r.Course+180, before)
 	s.now = s.now.Add(time.Second)
 	a := traffic.Aircraft{Hex: "c01234", Callsign: "ACA123", Lat: &lat, Lon: &lon, PosAt: s.now, Seen: s.now, GS: &gs, Track: p(r.Course), OnGround: ground,
-		Distance: p(ref.Distance(s.home.Lat, s.home.Lon, lat, lon)), VRate: &vrate}
+		Distance: p(s.fromAntenna(lat, lon)), VRate: &vrate}
 	if !noAlt {
 		a.Alt = p(int(alt))
 	}
@@ -110,6 +116,33 @@ func TestLandingOutOfSight(t *testing.T) {
 	}
 }
 
+// An aircraft that vanishes on short final and returns has landed once, and
+// certainly not taken off.
+func TestLandingGuessedThenSeen(t *testing.T) {
+	s := newSim(t)
+	d := 8.0
+	for ; d > 2.2; d -= .04 {
+		s.step("23", d, 569+d*320, 140, -750, p(false), false)
+	}
+	s.want(Approach, "23")
+	last := s.now
+	for i := 0; i < 30; i++ { // out of sight
+		s.now = s.now.Add(time.Second)
+		s.update(traffic.Aircraft{Hex: "c01234", Callsign: "ACA123", Seen: last})
+	}
+	s.want(Landed, "23")
+	for d = 1.6; d > 0; d -= .04 {
+		s.step("23", d, 569+d*320, 140, -750, p(false), false)
+	}
+	for ; d > -.8; d -= .03 {
+		s.step("23", d, 0, 90, 0, p(true), true)
+	}
+	s.want(Landed, "23")
+	if k := s.kinds(); !slices.Equal(k, []string{"approach 23", "landing 23"}) && !slices.Equal(k, []string{"landing 23"}) {
+		t.Error(k)
+	}
+}
+
 func TestTakeoffAndDeparture(t *testing.T) {
 	s := newSim(t)
 	for i := 0; i < 20; i++ {
@@ -131,6 +164,27 @@ func TestTakeoffAndDeparture(t *testing.T) {
 	if k := s.kinds(); !slices.Equal(k, []string{"takeoff 33R"}) {
 		t.Error(k)
 	}
+}
+
+// The altitude of a departing aircraft is often known before its position.
+func TestTakeoffPositionLate(t *testing.T) {
+	s := newSim(t)
+	h := 300.0
+	for i := 0; i < 15; i, h = i+1, h+35 {
+		s.now = s.now.Add(time.Second)
+		s.update(traffic.Aircraft{Hex: "c01234", Seen: s.now, Alt: p(int(569 + h)), VRate: p(2100)})
+	}
+	for d := -1.6; d > -4; d, h = d-.05, h+35 {
+		s.step("23", d, 569+h, 170, 2100, p(false), false)
+	}
+	if k := s.kinds(); !slices.Equal(k, []string{"takeoff 23"}) {
+		t.Error(k)
+	}
+	s.want(Climb, "23")
+	for d := -4.0; d > -20; d, h = d-.07, h+35 {
+		s.step("23", d, 569+h, 260, 2100, p(false), false)
+	}
+	s.want(Departure, "")
 }
 
 func TestGoAround(t *testing.T) {
@@ -222,7 +276,7 @@ func TestPositionLostOnFinal(t *testing.T) {
 			seen = last.Add(16 * time.Second) // then silence
 		}
 		s.update(traffic.Aircraft{Hex: "c01234", Callsign: "ACA123", Lat: &lat, Lon: &lon, PosAt: last, Seen: seen, GS: p(125.), Track: p(r.Course), OnGround: p(false),
-			Distance: p(ref.Distance(s.home.Lat, s.home.Lon, lat, lon)), VRate: p(-660), Alt: p(int(569 + h))})
+			Distance: p(s.fromAntenna(lat, lon)), VRate: p(-660), Alt: p(int(569 + h))})
 		if i < 30 {
 			s.want(Approach, "24L")
 		}
