@@ -22,7 +22,6 @@ curl -sN 'http://radio02:8000/api/iq?freq=128.8e6&rate=48000&format=cf32' > slic
 | `freq` | Centre in Hz (`1090e6` works). Default: the radio's centre |
 | `rate` | Samples/s, a multiple of 1000 with no prime factors above 5 once divided by 500. Default: the radio's full rate |
 | `format` | `cs16` (default), `cs8`, `cu8`, `cf32`; interleaved I/Q, little-endian |
-
 | `seconds` | End after this much signal (counted in samples). Default: never |
 | `strict` | `1`: end at the first missing sample |
 | `scale` | Multiply samples by this, or `auto`. Default 1 |
