@@ -84,6 +84,7 @@ func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /api/audio.wav", s.wav)
 	mux.HandleFunc("GET /api/live", s.live)
 	mux.HandleFunc("GET /api/decode", s.meaning)
+	mux.HandleFunc("GET /api/messages/live", s.feed)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { reply(w, nil, radio.ErrNotFound) })
 	mux.Handle("/", noCache(http.FileServerFS(web)))
 	return cors(compress(mux))
@@ -372,7 +373,6 @@ func (s *Server) spectrum(w http.ResponseWriter, r *http.Request) {
 func (s *Server) meaning(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	freq, _ := strconv.ParseFloat(q.Get("freq"), 64)
-	addr, _ := strconv.ParseUint(q.Get("hex"), 16, 32)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	c, gone := s.socket(w, r, nil)
@@ -383,7 +383,7 @@ func (s *Server) meaning(w http.ResponseWriter, r *http.Request) {
 	out := make(chan any, 8)
 	failed := make(chan error, 1)
 	go func() {
-		failed <- s.app.Decode(ctx, q.Get("kind"), uint64(freq), uint32(addr), func(v any) {
+		failed <- s.app.Decode(ctx, q.Get("kind"), uint64(freq), func(v any) {
 			select {
 			case out <- v:
 			default:
@@ -406,6 +406,39 @@ func (s *Server) meaning(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// feed streams 1090 MHz messages: {"list": [...]}. A client that sends
+// {"open": id} gets {"detail": ...} with the signal and the bits.
+func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
+	addr, _ := strconv.ParseUint(r.URL.Query().Get("hex"), 16, 32)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	open := make(chan int64, 4)
+	c, gone := s.socket(w, r, func(b []byte) {
+		var q struct{ Open int64 }
+		if json.Unmarshal(b, &q) == nil && q.Open > 0 {
+			select {
+			case open <- q.Open:
+			default:
+			}
+		}
+	})
+	if c == nil {
+		return
+	}
+	defer c.Close()
+	c.EnableWriteCompression(true)
+	go func() { <-gone; cancel() }()
+	send := func(v any) {
+		_ = c.SetWriteDeadline(time.Now().Add(writeWait))
+		if c.WriteJSON(v) != nil {
+			cancel()
+		}
+	}
+	s.app.Feed(ctx, uint32(addr), open,
+		func(l []core.Heard) { send(map[string]any{"list": l}) },
+		func(d core.Anatomy) { send(map[string]any{"detail": d}) })
 }
 
 const writeWait = 5 * time.Second

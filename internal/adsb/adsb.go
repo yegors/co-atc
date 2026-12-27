@@ -48,9 +48,9 @@ type Sample struct {
 }
 
 // Samples offers messages with their signals, of one aircraft or, if addr is
-// 0, of all. Whatever the client has no time for is skipped.
-func (r *Receiver) Samples(addr uint32) (<-chan Sample, func()) {
-	ch := make(chan Sample, 8)
+// 0, of all. Up to depth of them wait for the client; the rest is skipped.
+func (r *Receiver) Samples(addr uint32, depth int) (<-chan Sample, func()) {
+	ch := make(chan Sample, depth)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.samples == nil {

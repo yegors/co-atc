@@ -90,7 +90,8 @@ func Open(path string, log *slog.Logger) (*Store, error) {
 		CREATE TABLE IF NOT EXISTS points (at INTEGER, addr INTEGER, lat INTEGER, lon INTEGER, alt INTEGER, gs INTEGER, track INTEGER, PRIMARY KEY (at, addr)) WITHOUT ROWID;
 		CREATE TABLE IF NOT EXISTS flights (first INTEGER, addr INTEGER, last INTEGER, callsign TEXT, reg TEXT, type TEXT, PRIMARY KEY (first, addr)) WITHOUT ROWID;
 		CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at INTEGER, doc TEXT);
-		CREATE TABLE IF NOT EXISTS transmissions (id INTEGER PRIMARY KEY, at INTEGER, doc TEXT);`)
+		CREATE TABLE IF NOT EXISTS transmissions (id INTEGER PRIMARY KEY, at INTEGER, doc TEXT);
+		CREATE TABLE IF NOT EXISTS datalink (id INTEGER PRIMARY KEY, at INTEGER, doc TEXT);`)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -229,7 +230,7 @@ func (s *Store) expire() {
 	old := time.Now().Add(-keep).UnixMilli()
 	for _, q := range []string{
 		`DELETE FROM points WHERE at < ?`, `DELETE FROM flights WHERE first < ?`,
-		`DELETE FROM events WHERE id < ?`, `DELETE FROM transmissions WHERE id < ?`} {
+		`DELETE FROM events WHERE id < ?`, `DELETE FROM transmissions WHERE id < ?`, `DELETE FROM datalink WHERE id < ?`} {
 		if _, err := s.db.Exec(q, old); err != nil {
 			s.log.Error("deleting old history", "error", err)
 		}
@@ -313,6 +314,23 @@ func (s *Store) Events(before int64, limit int, search string) ([]Event, error) 
 // Transmissions returns the newest transmissions first.
 func (s *Store) Transmissions(before int64, limit int, search string) ([]Transmission, error) {
 	return docs[Transmission](s, "transmissions", before, limit, search)
+}
+
+// AddDatalink stores a text message under its number.
+func (s *Store) AddDatalink(id int64, at time.Time, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	s.add(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT OR REPLACE INTO datalink VALUES(?,?,?)`, id, at.UnixMilli(), string(b))
+		return err
+	})
+}
+
+// Datalink returns the newest text messages first.
+func Datalink[T any](s *Store, before int64, limit int, search string) ([]T, error) {
+	return docs[T](s, "datalink", before, limit, search)
 }
 
 // Flights returns recent visits, newest first.

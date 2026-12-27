@@ -20,12 +20,9 @@ func TestExplain(t *testing.T) {
 		if next != len(d)*8 {
 			t.Errorf("%s: %d of %d bits explained", s, next, len(d)*8)
 		}
-		if Sentence(Decode(f)) == "" {
-			t.Errorf("%s: no sentence", s)
-		}
 	}
 	d, _ := hex.DecodeString("8D485020994409940838175B284F")
-	if s := Sentence(Decode(Frame{Data: d})); s != "I move at 159 knots towards 183°. I descend 832 feet per minute." {
+	if s := Brief(Decode(Frame{Data: d})); s != "GS 159  TRK 183  VS -832 GNSS  GNSS-BARO +550" {
 		t.Error(s)
 	}
 }

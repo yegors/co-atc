@@ -88,6 +88,7 @@ func Open(dir string, log *slog.Logger) (*App, error) {
 		}
 	}
 	a.data.on, a.data.seen = map[uint64]string{}, map[uint64]int{}
+	a.restoreData()
 	a.connect()
 	return a, nil
 }

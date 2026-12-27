@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yegors/co-atc/internal/acars"
 	"github.com/yegors/co-atc/internal/beacon"
+	"github.com/yegors/co-atc/internal/history"
 	"github.com/yegors/co-atc/internal/modes"
 	"github.com/yegors/co-atc/internal/radio"
 	"github.com/yegors/co-atc/internal/rds"
@@ -38,10 +40,18 @@ type DataBurst struct {
 // DataText is one message in it.
 type DataText struct {
 	vdl2.Message
-	Hex      string       `json:"hex,omitempty"` // of the aircraft
-	Callsign string       `json:"callsign,omitempty"`
-	From     vdl2.Address `json:"from"`
-	To       vdl2.Address `json:"to"`
+	// Long messages come in parts. Group is the same for all of them; Full and
+	// Meaning cover everything received so far.
+	Group    int64          `json:"group,omitempty"`
+	Parts    int            `json:"parts,omitempty"`
+	Missing  bool           `json:"missing,omitempty"` // parts are missing, or still to come
+	Repeat   bool           `json:"repeat,omitempty"`  // this part was heard before
+	Full     string         `json:"full,omitempty"`    // if there is more than one part
+	Meaning  *acars.Meaning `json:"meaning,omitempty"`
+	Hex      string         `json:"hex,omitempty"` // of the aircraft
+	Callsign string         `json:"callsign,omitempty"`
+	From     vdl2.Address   `json:"from"`
+	To       vdl2.Address   `json:"to"`
 }
 
 // dataChannels carry the text link in most of the world: 136.650 to 136.975
@@ -56,12 +66,12 @@ const (
 type datalog struct {
 	mu   sync.Mutex
 	list []DataBurst
-	next int64
+	join acars.Joiner
 	on   map[uint64]string // radio that covers a channel
 	seen map[uint64]int    // transmissions per channel
 }
 
-// wants tells the radios on autopilot about the data channels. Together they
+// wants tells the radios in the airband about the data channels. Together they
 // are worth a little more than a second antenna for the seven voices that a
 // 15 MHz window has to give up for them, and far less than any voice.
 func (a *App) wants() []radio.Want {
@@ -145,6 +155,8 @@ func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float
 	}
 }
 
+var reader = acars.Reader{Airport: ref.AirportName}
+
 func (a *App) burst(b vdl2.Burst, freq uint64, id string, at time.Time) {
 	frames, _ := b.Frames()
 	if len(frames) == 0 && (b.Error > .19 || len(b.Points) < 12) { // pure noise has .227
@@ -157,6 +169,8 @@ func (a *App) burst(b vdl2.Burst, freq uint64, id string, at time.Time) {
 		lim := func(v float64) int8 { return int8(max(-127, min(127, math.Round(v*100)))) }
 		t.Symbols = append(t.Symbols, lim(real(p)), lim(imag(p)))
 	}
+	t.ID = a.History.NextID()
+	keep := false
 	for _, f := range frames {
 		t.Fixed = f.Fixed
 		x := DataText{Message: vdl2.Read(f), From: f.From, To: f.To}
@@ -173,11 +187,26 @@ func (a *App) burst(b vdl2.Burst, freq uint64, id string, at time.Time) {
 				x.Reg = frame.Reg
 			}
 		}
+		if x.Kind == "text" {
+			keep = true
+			text := x.Text
+			a.data.mu.Lock()
+			x.Group, text, x.Parts, x.Missing, x.Repeat = a.data.join.Add(acars.Part{Reg: x.Reg, Number: x.Number, Text: x.Text, More: x.More, Time: at}, t.ID)
+			a.data.mu.Unlock()
+			if x.Parts > 1 || x.Missing {
+				x.Full = text
+			}
+			m := reader.Read(x.Label, text, x.Down)
+			x.Meaning, x.Title = &m, m.Title
+		}
 		t.Texts = append(t.Texts, x)
 	}
+	if keep { // the signal itself is only of interest while it is fresh
+		c := t
+		c.Symbols = nil
+		a.History.AddDatalink(t.ID, at, c)
+	}
 	a.data.mu.Lock()
-	a.data.next++
-	t.ID = a.data.next
 	a.data.seen[freq]++
 	a.data.list = append(a.data.list, t)
 	if len(a.data.list) > dataKept+200 {
@@ -200,9 +229,30 @@ type DataChannel struct {
 	Heard int    `json:"heard"` // transmissions since co-atc started
 }
 
-// DataLog returns recent transmissions, of one aircraft if hex is given.
-func (a *App) DataLog(hex string, limit int) DataState {
+// restoreData brings back the texts from before a restart.
+func (a *App) restoreData() {
+	list, err := history.Datalink[DataBurst](a.History, 0, 1000, "")
+	if err != nil {
+		a.log.Error("reading old texts", "error", err)
+		return
+	}
+	slices.Reverse(list)
+	a.data.list = list
+}
+
+// DataLog returns recent transmissions, of one aircraft if hex is given. With
+// a search or a time to start from, it looks in the history of seven days,
+// which has only transmissions with texts.
+func (a *App) DataLog(hex string, before int64, limit int, search string) (DataState, error) {
 	s := DataState{Enabled: a.Settings().Datalink.Enabled, List: []DataBurst{}}
+	if before > 0 || search != "" {
+		if search == "" {
+			search = hex
+		}
+		list, err := history.Datalink[DataBurst](a.History, before, limit, search)
+		s.List = list
+		return s, err
+	}
 	a.data.mu.Lock()
 	defer a.data.mu.Unlock()
 	for _, f := range dataChannels {
@@ -214,86 +264,99 @@ func (a *App) DataLog(hex string, limit int) DataState {
 			s.List = append(s.List, t)
 		}
 	}
-	return s
+	return s, nil
 }
 
-// Anatomy is an ADS-B message with the signal it was made of.
+// Heard is one 1090 MHz message in the raw feed.
+type Heard struct {
+	ID    int64    `json:"id"` // counts up from 1 for each client
+	Time  int64    `json:"t"`  // milliseconds since 1970
+	Hex   string   `json:"hex"`
+	DF    int      `json:"df"`
+	TC    int      `json:"tc,omitempty"`
+	Topic string   `json:"topic"`
+	Value string   `json:"v"`
+	RSSI  float64  `json:"rssi"`
+	Fixed int      `json:"fix,omitempty"` // repaired bits
+	Data  string   `json:"data"`
+	Lat   *float64 `json:"lat,omitempty"` // where the message puts the aircraft
+	Lon   *float64 `json:"lon,omitempty"`
+}
+
+// Anatomy is one of these messages with the signal it was made of.
 type Anatomy struct {
-	Time     time.Time    `json:"time"`
-	Hex      string       `json:"hex"`
-	Callsign string       `json:"callsign,omitempty"`
-	Type     string       `json:"type,omitempty"`
-	Topic    string       `json:"topic"`
-	Says     string       `json:"says"`
-	Data     string       `json:"data"`
-	Signal   float64      `json:"signal"`
-	Fixed    int          `json:"fixed"`
-	Wave     []uint8      `json:"wave"` // strength at 2.4 million values a second; 255 = strongest
-	Lead     float64      `json:"lead"` // values before the first pulse
-	Parts    []modes.Part `json:"parts"`
-	Lat      *float64     `json:"lat,omitempty"`
-	Lon      *float64     `json:"lon,omitempty"`
+	Heard
+	Wave  []uint8      `json:"wave,omitempty"` // strength at 2.4 million values a second; 255 = strongest
+	Lead  float64      `json:"lead"`           // values before the first pulse
+	Parts []modes.Part `json:"parts"`
 }
 
-func (a *App) anatomy(ctx context.Context, addr uint32, emit func(any)) {
-	in, stop := a.ADSB.Samples(addr)
+// HeardKept is how many messages a client can ask details of: the last ones.
+const HeardKept = 16384
+
+// Feed streams every 1090 MHz message, four times a second, until ctx ends.
+// Numbers sent on open are answered with an Anatomy.
+func (a *App) Feed(ctx context.Context, addr uint32, open <-chan int64, list func([]Heard), detail func(Anatomy)) {
+	in, stop := a.ADSB.Samples(addr, 2048)
 	defer stop()
-	tick := time.NewTicker(400 * time.Millisecond)
+	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
-	// Show variety: of what arrives between two ticks, the topic shown
-	// longest ago wins, then the stronger signal.
-	last := map[string]time.Time{}
-	var best Anatomy
-	var have bool
+	type kept struct {
+		Heard
+		frame modes.Frame
+		wave  []uint8
+	}
+	ring := make([]kept, 0, 1024)
+	at := func(id int64) *kept { return &ring[(id-1)%HeardKept] }
+	next := int64(1)
+	var out []Heard
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case s := <-in:
 			m := modes.Decode(s.Frame)
-			topic := modes.Topic(m)
-			if s.Wave == nil {
-				continue
-			}
-			if have {
-				p, q := last[topic], last[best.Topic]
-				if p.After(q) || p.Equal(q) && s.Signal <= best.Signal {
-					continue
+			h := Heard{ID: next, Time: s.Time.UnixMilli(), Hex: fmt.Sprintf("%06X", s.Addr), DF: m.DF, TC: m.TypeCode, Topic: modes.Topic(m), Value: modes.Brief(m),
+				RSSI: math.Round(s.Signal*10) / 10, Fixed: s.Fixed, Data: fmt.Sprintf("%X", s.Data)}
+			next++
+			if m.CPR != nil {
+				if ac, ok := a.Traffic.Look(s.Addr); ok {
+					h.Lat, h.Lon = ac.Lat, ac.Lon
 				}
 			}
 			top := float32(0)
 			for _, v := range s.Wave {
 				top = max(top, v)
 			}
-			wave := make([]uint8, len(s.Wave))
+			k := kept{h, s.Frame, make([]uint8, len(s.Wave))}
+			k.frame.Data = slices.Clone(s.Data)
 			for i, v := range s.Wave {
-				wave[i] = uint8(v / (top + 1e-9) * 255)
+				k.wave[i] = uint8(v / (top + 1e-9) * 255)
 			}
-			best = Anatomy{Time: s.Time, Hex: fmt.Sprintf("%06X", s.Addr), Topic: topic, Says: modes.Sentence(m), Data: fmt.Sprintf("%X", s.Data),
-				Signal: math.Round(s.Signal*10) / 10, Fixed: s.Fixed, Wave: wave, Lead: 5, Parts: modes.Explain(s.Frame)}
-			if ac, ok := a.Traffic.Look(s.Addr); ok {
-				best.Callsign, best.Type = ac.Callsign, ac.Type
-				if m.CPR != nil {
-					best.Lat, best.Lon = ac.Lat, ac.Lon
-				}
+			if len(ring) < HeardKept {
+				ring = append(ring, k)
+			} else {
+				*at(h.ID) = k
 			}
-			have = true
+			out = append(out, h)
+		case id := <-open:
+			if id > 0 && id < next && next-id <= HeardKept {
+				k := at(id)
+				detail(Anatomy{Heard: k.Heard, Wave: k.wave, Lead: 5, Parts: modes.Explain(k.frame)})
+			}
 		case <-tick.C:
-			if have {
-				last[best.Topic] = time.Now()
-				emit(best)
-				have = false
+			if len(out) > 0 {
+				list(out)
+				out = nil
 			}
 		}
 	}
 }
 
 // Decode turns a signal into its meaning for as long as ctx lives. kind is
-// adsb, beacon or fm. emit gets Anatomy, beacon.Reading or rds.Station.
-func (a *App) Decode(ctx context.Context, kind string, freq uint64, addr uint32, emit func(any)) error {
+// beacon or fm. emit gets beacon.Reading or rds.Station.
+func (a *App) Decode(ctx context.Context, kind string, freq uint64, emit func(any)) error {
 	switch kind {
-	case "adsb":
-		a.anatomy(ctx, addr, emit)
 	case "beacon":
 		if freq < 108e6 || freq > 118e6 {
 			return errors.New("beacons are between 108 and 118 MHz")
@@ -311,7 +374,7 @@ func (a *App) Decode(ctx context.Context, kind string, freq uint64, addr uint32,
 			d.Process(iq, func(s rds.Station) { emit(s) })
 		})
 	default:
-		return errors.New("kind must be adsb, beacon or fm")
+		return errors.New("kind must be beacon or fm")
 	}
 	return nil
 }

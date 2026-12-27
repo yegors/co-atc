@@ -84,8 +84,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 		return a.Weather.Nearby(r.Context(), home.Lat, home.Lon)
 	})
 	get("/api/datalink", func(r *http.Request) (any, error) {
-		_, limit, _ := page(r)
-		return a.DataLog(r.URL.Query().Get("hex"), limit), nil
+		before, limit, search := page(r)
+		return a.DataLog(r.URL.Query().Get("hex"), before, limit, search)
 	})
 	get("/api/winds", s.winds)
 	mux.HandleFunc("GET /api/messages", s.messages)

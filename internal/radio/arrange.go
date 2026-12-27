@@ -28,15 +28,16 @@ type slot struct {
 }
 
 const (
-	edge    = 60e3  // keep signals this far inside the window
-	step    = 50e3  // centres are round numbers
-	spur    = 40e3  // receivers have a false signal in the middle
-	loyalty = 0.5   // a radio moves only if it is worth it
-	perDB   = 0.7   // what a decibel is worth; a voice is worth 10
-	curious = 0.8   // for a chance to compare radios
-	patient = 40    // seconds a move waits for a conversation to end
-	calm    = 3     // seconds the wish for a move must last
-	airband = 118e6 // for people who have no channels yet
+	edge    = 60e3             // keep signals this far inside the window
+	step    = 50e3             // centres are round numbers
+	spur    = 40e3             // receivers have a false signal in the middle
+	loyalty = 3                // a radio moves only if it is worth it
+	perDB   = 0.7              // what a decibel is worth; a voice is worth 10
+	curious = 0.8              // for a chance to compare radios
+	patient = 40               // seconds a move waits for a conversation to end
+	calm    = 3                // seconds the wish for a move must last
+	dwell   = 10 * time.Minute // between moves that are only improvements
+	airband = 118e6            // for people who have no channels yet
 )
 
 func worth(slots []slot, wants []Want) float64 {
@@ -132,7 +133,8 @@ func arrange(slots []slot, wants []Want) []slot {
 	return best
 }
 
-// arrange moves radios that are on autopilot to where they are most useful.
+// arrange moves radios that are locked to the airband to where they are most
+// useful. Unlocked ones stay where somebody put them, and count.
 // It runs once a second.
 func (m *Manager) arrange() {
 	var wants []Want
@@ -169,9 +171,9 @@ func (m *Manager) arrange() {
 		if s.Health.State != "running" {
 			continue
 		}
-		if s.Auto {
-			r.tameGain()
-		}
+		// Quiet aircraft on 1090 MHz matter more than an occasional loud one,
+		// and somebody who reserved a radio wants the gain that was set.
+		r.tameGain(s.Reservation == nil && !r.Covers(1090e6, 2e6))
 		if s.Reservation != nil && s.Auto {
 			continue // its frequency is somebody else's business
 		}
@@ -181,7 +183,17 @@ func (m *Manager) arrange() {
 		}
 	}
 	if len(auto) == 0 {
+		m.moveKey = ""
 		return
+	}
+	team := ""
+	for _, s := range slots {
+		if !s.fixed {
+			team += s.id + " "
+		}
+	}
+	if team != m.team { // a radio came or went, so everything is open again
+		m.team, m.movedAt = team, time.Time{}
 	}
 	next := arrange(slots, wants)
 	moves := worth(next, wants) - worth(slots, wants)
@@ -202,10 +214,13 @@ func (m *Manager) arrange() {
 	}
 	m.moveAge++
 	urgent := moves >= 9 // something wanted cannot be heard at all
+	if !urgent && time.Since(m.movedAt) < dwell {
+		return
+	}
 	if (!urgent || m.moveAge < 2) && (m.moveAge < calm || wait && m.moveAge < patient) {
 		return
 	}
-	m.moveKey = ""
+	m.moveKey, m.movedAt = "", time.Now()
 	for i, s := range next {
 		if s.center == slots[i].center {
 			continue
@@ -220,14 +235,14 @@ func (m *Manager) arrange() {
 			}
 		}
 		r.mu.Unlock()
-		r.log.Info("autopilot moved the radio", "from_mhz", slots[i].center/1e6, "to_mhz", s.center/1e6)
+		r.log.Info("moved the radio within the airband", "from_mhz", slots[i].center/1e6, "to_mhz", s.center/1e6)
 	}
 	m.plan()
 }
 
 // tameGain turns a radio down while strong signals overload it, and up again
 // when they are gone.
-func (r *Radio) tameGain() {
+func (r *Radio) tameGain(wanted bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.dev == nil {
@@ -236,6 +251,8 @@ func (r *Radio) tameGain() {
 	}
 	cut := r.cut
 	switch h := r.health; {
+	case !wanted:
+		cut = 0
 	case h.Clipping > .02:
 		cut += 2
 	case h.Clipping > .0005:

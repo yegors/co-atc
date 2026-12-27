@@ -31,7 +31,7 @@ type Config struct {
 	Antenna string         `json:"antenna"`  // what is connected; shown to users
 	TCPPort int            `json:"tcp_port"` // rtl_tcp compatible server, 0 = off
 	VFO     *VFO           `json:"vfo,omitempty"`
-	Auto    bool           `json:"auto"` // co-atc chooses the frequency and guards against overload
+	Auto    bool           `json:"auto"` // locked to the airband: co-atc chooses the frequency within it
 }
 
 // VFO is how a radio was last used for listening. Each radio remembers its
@@ -491,10 +491,6 @@ func (r *Radio) adopt(next Config) error {
 	}
 	if r.dev == nil {
 		return nil
-	}
-	if !next.Auto && r.cut > 0 {
-		r.cut, r.health.GainCut = 0, 0
-		old.Gains = nil
 	}
 	for name, v := range next.Gains {
 		if old.Gains[name] != v {
