@@ -11,13 +11,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
-	"github.com/yegors/co-atc/internal/radio"
+	"github.com/yegors/co-atc/internal/core"
 	"github.com/yegors/co-atc/internal/server"
-	"github.com/yegors/co-atc/internal/store"
 	"github.com/yegors/co-atc/web"
 )
 
@@ -43,21 +41,18 @@ func run(listen, data string, log *slog.Logger) error {
 	if err := os.MkdirAll(data, 0o755); err != nil {
 		return err
 	}
-	st, err := store.Open(filepath.Join(data, "co-atc.db"))
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-
 	// Bind first: a second copy must fail before it touches a radio.
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return err
 	}
-	m := radio.NewManager(st, log)
-	srv := &http.Server{Handler: server.New(m, web.Files, log), ReadHeaderTimeout: 10 * time.Second,
+	app, err := core.Open(data, log)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: server.New(app, web.Files, log), ReadHeaderTimeout: 10 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
-	if err := m.Start(ctx); err != nil {
+	if err := app.Start(ctx); err != nil {
 		return err
 	}
 	failed := make(chan error, 1)
@@ -75,6 +70,6 @@ func run(listen, data string, log *slog.Logger) error {
 	end, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(end)
-	m.Wait() // radios are switched off cleanly
+	app.Close() // switches the radios off and saves history
 	return err
 }

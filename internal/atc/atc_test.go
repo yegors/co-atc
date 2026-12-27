@@ -1,0 +1,188 @@
+package atc
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/yegors/co-atc/internal/history"
+	"github.com/yegors/co-atc/internal/ref"
+	"github.com/yegors/co-atc/internal/traffic"
+)
+
+func p[T any](v T) *T { return &v }
+
+type sim struct {
+	t      *testing.T
+	l      *Logic
+	home   ref.Airport
+	now    time.Time
+	events []history.Event
+	res    Result
+}
+
+func newSim(t *testing.T) *sim {
+	area, err := ref.Around("CYYZ", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &sim{t: t, l: NewLogic(area.Home), home: area.Home, now: time.Unix(1.8e9, 0)}
+}
+
+func (s *sim) runway(name string) ref.Runway {
+	for _, r := range s.home.Runways {
+		if r.Name == name {
+			return r
+		}
+	}
+	s.t.Fatal("no runway ", name)
+	return ref.Runway{}
+}
+
+// step places the aircraft at a distance before the threshold of a runway.
+func (s *sim) step(rwy string, before, alt, gs float64, vrate int, ground *bool, noAlt bool) {
+	r := s.runway(rwy)
+	lat, lon := ref.Project(r.Lat, r.Lon, r.Course+180, before)
+	s.now = s.now.Add(time.Second)
+	a := traffic.Aircraft{Hex: "c01234", Callsign: "ACA123", Lat: &lat, Lon: &lon, PosAt: s.now, Seen: s.now, GS: &gs, Track: p(r.Course), OnGround: ground,
+		Distance: p(ref.Distance(s.home.Lat, s.home.Lon, lat, lon)), VRate: &vrate}
+	if !noAlt {
+		a.Alt = p(int(alt))
+	}
+	s.update(a)
+}
+
+func (s *sim) update(a traffic.Aircraft) {
+	r, e := s.l.Update([]traffic.Aircraft{a}, s.now)
+	s.res, s.events = r[0], append(s.events, e...)
+}
+
+func (s *sim) kinds() (k []string) {
+	for _, e := range s.events {
+		k = append(k, e.Kind+" "+e.Runway)
+	}
+	return
+}
+
+func (s *sim) want(phase, runway string) {
+	s.t.Helper()
+	if s.res.Phase != phase || s.res.Runway != runway {
+		s.t.Errorf("phase %s runway %q, want %s %q", s.res.Phase, s.res.Runway, phase, runway)
+	}
+}
+
+func TestLanding(t *testing.T) {
+	s := newSim(t)
+	for d := 9.0; d > 0; d -= .04 {
+		s.step("24R", d, 569+d*320, 145, -750, p(false), false)
+	}
+	s.want(Approach, "24R") // not its parallel neighbour
+	for d := 0.0; d > -1; d -= .03 {
+		s.step("24R", d, 569, 90, 0, p(true), true)
+	}
+	s.want(Landed, "24R")
+	for i := 0; i < 20; i++ {
+		s.step("24R", -1, 0, 15, 0, p(true), true)
+	}
+	s.want(Taxi, "")
+	if k := s.kinds(); !slices.Equal(k, []string{"landing 24R"}) {
+		t.Error(k)
+	}
+	if u := s.l.Runways(s.now); len(u) != 1 || u[0].Runway != "24R" || u[0].Arrivals != 1 {
+		t.Errorf("%+v", u)
+	}
+}
+
+func TestLandingOutOfSight(t *testing.T) {
+	s := newSim(t)
+	var last traffic.Aircraft
+	for d := 6.0; d > 1; d -= .04 {
+		s.step("05", d, 569+d*320, 145, -750, p(false), false)
+		last = traffic.Aircraft{Hex: "c01234", Seen: s.now}
+	}
+	for i := 0; i < 40; i++ {
+		s.now = s.now.Add(time.Second)
+		s.update(last)
+	}
+	s.want(Landed, "05")
+	if k := s.kinds(); !slices.Equal(k, []string{"landing 05"}) || !s.events[0].Inferred {
+		t.Error(k)
+	}
+}
+
+func TestTakeoffAndDeparture(t *testing.T) {
+	s := newSim(t)
+	for i := 0; i < 20; i++ {
+		s.step("33R", 0, 0, 12, 0, p(true), true)
+	}
+	s.want(Taxi, "")
+	d, h := 0.0, 0.0
+	for ; d > -1; d -= .03 {
+		s.step("33R", d, 0, 120, 0, p(true), true)
+	}
+	s.want(Takeoff, "33R")
+	for ; d > -6; d, h = d-.05, h+40 {
+		s.step("33R", d, 569+h, 180, 2400, p(false), false)
+	}
+	for ; d > -25; d, h = d-.08, h+40 {
+		s.step("33R", d, 569+h, 280, 2400, p(false), false)
+	}
+	s.want(Departure, "")
+	if k := s.kinds(); !slices.Equal(k, []string{"takeoff 33R"}) {
+		t.Error(k)
+	}
+}
+
+func TestGoAround(t *testing.T) {
+	s := newSim(t)
+	d := 7.0
+	for ; d > .8; d -= .04 {
+		s.step("06L", d, 569+d*320, 145, -750, p(false), false)
+	}
+	h := d * 320
+	for ; d > -3; d, h = d-.04, h+30 {
+		s.step("06L", d, 569+h, 150, 1800, p(false), false)
+	}
+	if k := s.kinds(); !slices.Equal(k, []string{"go-around 06L"}) {
+		t.Error(k)
+	}
+}
+
+// An aircraft that stops reporting its altitude is not on the ground.
+func TestMissingAltitude(t *testing.T) {
+	s := newSim(t)
+	for d := 40.0; d > 36; d -= .1 {
+		s.step("05", d, 9000, 300, -1000, nil, false)
+	}
+	s.want(Arrival, "")
+	for d := 36.0; d > 30; d -= .1 {
+		s.step("05", d, 0, 300, -1000, nil, true)
+	}
+	s.want(Arrival, "")
+	if len(s.events) != 0 {
+		t.Error(s.kinds())
+	}
+}
+
+func TestMentioned(t *testing.T) {
+	list := []traffic.Aircraft{
+		{Hex: "1", Callsign: "ACA1174", Airline: "Air Canada"},
+		{Hex: "2", Callsign: "JZA435", Airline: "Jazz"},
+		{Hex: "3", Callsign: "CGABC", Airframe: ref.Airframe{Reg: "C-GABC"}},
+		{Hex: "4", Callsign: "ACA117", Airline: "Air Canada"},
+	}
+	for text, want := range map[string][]string{
+		"Air Canada eleven seventy-four, turn left heading two four zero.":  {"1"},
+		"Air Canada 1174 heavy, contact tower one one eight decimal seven.": {"1"},
+		"Jazz four thirty five cleared to land two four right":              {"2"},
+		"Golf Alpha Bravo Charlie, squawk one two zero zero":                {"3"},
+		"Charlie Golf Alpha Bravo Charlie report downwind":                  {"3"},
+		"Air Canada one one seven, good evening":                            {"4"},
+		"Taxi via Alpha, Bravo, Charlie, hold short":                        nil,
+		"": nil,
+	} {
+		if got := Mentioned(text, list); !slices.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
+	}
+}

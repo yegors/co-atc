@@ -149,7 +149,7 @@ func extended(m *Message, me []byte) {
 		m.Emergency = ptr(int(field(me, 9, 3)))
 		m.Squawk = squawk(field(me, 12, 13))
 	case tc == 29 && field(me, 6, 2) == 1:
-		if a := field(me, 10, 11); a != 0 {
+		if a := field(me, 10, 11); a != 0 && field(me, 9, 1) == 0 { // 1: from the flight computer, not the selector
 			m.SelAlt = ptr(int(a-1) * 32)
 		}
 		if q := field(me, 21, 9); q != 0 {

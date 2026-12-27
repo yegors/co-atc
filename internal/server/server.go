@@ -18,23 +18,27 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/yegors/co-atc/internal/core"
 	"github.com/yegors/co-atc/internal/dsp"
 	"github.com/yegors/co-atc/internal/radio"
 )
 
 type Server struct {
 	log    *slog.Logger
+	app    *core.App
 	radios *radio.Manager
 	hub    *hub
 	up     websocket.Upgrader
 }
 
-func New(m *radio.Manager, web fs.FS, log *slog.Logger) http.Handler {
-	s := &Server{log: log, radios: m, hub: newHub(), up: websocket.Upgrader{
-		ReadBufferSize: 1024, WriteBufferSize: 64 << 10,
+func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
+	m := app.Radios
+	s := &Server{log: log, app: app, radios: m, hub: newHub(), up: websocket.Upgrader{
+		ReadBufferSize: 1024, WriteBufferSize: 64 << 10, EnableCompression: true,
 		CheckOrigin: func(*http.Request) bool { return true }, // open on the LAN by design
 	}}
 	m.OnReceiver = func(r radio.ReceiverStatus) { s.hub.publish("receiver", r) }
+	app.Publish = s.hub.publish
 	go s.publishStatus()
 
 	mux := http.NewServeMux()
@@ -61,13 +65,14 @@ func New(m *radio.Manager, web fs.FS, log *slog.Logger) http.Handler {
 		id, _ := strconv.Atoi(r.PathValue("id"))
 		reply(w, struct{}{}, m.DeleteReceiver(id))
 	})
+	s.routes(mux)
 	mux.HandleFunc("GET /api/iq", s.iq)
 	mux.HandleFunc("GET /api/audio", s.audio)
 	mux.HandleFunc("GET /api/audio.wav", s.wav)
 	mux.HandleFunc("GET /api/live", s.live)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { reply(w, nil, radio.ErrNotFound) })
 	mux.Handle("/", noCache(http.FileServerFS(web)))
-	return cors(mux)
+	return cors(compress(mux))
 }
 
 func noCache(h http.Handler) http.Handler {
@@ -252,6 +257,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, onMessage func([
 	if err != nil {
 		return nil, nil
 	}
+	c.EnableWriteCompression(false) // sound and spectra do not shrink
+	_ = c.SetCompressionLevel(1)
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
@@ -269,9 +276,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, onMessage func([
 	return c, gone
 }
 
-// live sends JSON events: {"type": ..., "data": ...}. "radios" and
-// "receivers" are full snapshots; "receiver" is one receiver that just
-// opened, closed or changed radio.
+// live sends JSON events: {"type": ..., "data": ...}. It starts with a
+// snapshot of everything, and repeats it if the client could not keep up.
 func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	c, gone := s.socket(w, r, nil)
 	if c == nil {
@@ -280,12 +286,21 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	defer c.Close()
 	sub := s.hub.subscribe()
 	defer s.hub.unsubscribe(sub)
+	c.EnableWriteCompression(true)
 	for {
 		select {
 		case <-gone:
 			return
-		case b := <-sub:
-			if write(c, websocket.TextMessage, b) != nil {
+		case b := <-sub.ch:
+			if sub.lost.Swap(false) {
+				for _, m := range s.snapshot() {
+					_ = c.SetWriteDeadline(time.Now().Add(writeWait))
+					if c.WriteJSON(m) != nil {
+						return
+					}
+				}
+			}
+			if b != nil && write(c, websocket.TextMessage, b) != nil {
 				return
 			}
 		}

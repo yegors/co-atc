@@ -18,6 +18,7 @@ type ReceiverConfig struct {
 	Squelch float64  `json:"squelch"`         // dB above noise; 0 = always open
 	Radio   string   `json:"radio,omitempty"` // empty = any radio that covers it
 	Temp    bool     `json:"temp,omitempty"`  // not saved; removed when unused
+	Text    bool     `json:"text"`            // transcribe, if transcription is on
 }
 
 // Audio is 20 ms of sound from one receiver.
