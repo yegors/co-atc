@@ -224,4 +224,10 @@ Learned on the way:
 
 **Not carried over from the old version:** simulated aircraft; AI extraction of clearances and the alerts built on it (it was switched off in the settings).
 
-**Not done:** runs of 24 hours and 7 days; recovery from unplugging a radio; comparison with `rtl_airband` on the same recording; the assistant and transcription against the real OpenAI service; internet audio streams; replay of past traffic on the map (the data is stored and in the API); Prometheus metrics and an OpenAPI description.
+**2026-12-26, night: interface redone after review**
+
+- **Airspace** is a controller's scope again: charts and weather layers, navaids, airports, data blocks, phase filters and keys of the old version, plus sequence, instruments, conflict warnings, measuring, winds aloft and replay.
+- **Radios** is a receiver console. Each radio keeps its own dial, mode, filter, squelch and step. New modes: USB, LSB, CW; FM broadcast in 48 kHz.
+- **Fixed:** the ATC logic measured from the antenna instead of the airport, so many take-offs were missed; landings concluded and then seen were told twice.
+
+**Not done:** runs of 24 hours and 7 days; recovery from unplugging a radio; comparison with `rtl_airband` on the same recording; the assistant and transcription against the real OpenAI service; internet audio streams; Prometheus metrics and an OpenAPI description.

@@ -3,5 +3,5 @@ package web
 
 import "embed"
 
-//go:embed index.html style.css js
+//go:embed index.html style.css js fonts
 var Files embed.FS

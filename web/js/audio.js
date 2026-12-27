@@ -1,5 +1,6 @@
-// Live sound of any number of receivers, and replay of single transmissions.
-import { connect, wsURL, store, toast } from './util.js';
+// Live sound of any number of receivers, each with its own volume, and replay
+// and recording of what was heard.
+import { connect, wsURL, store, toast, el } from './util.js';
 import { emit } from './live.js';
 
 const LEAD = 0.08; // seconds between arrival and playing
@@ -7,15 +8,23 @@ const LEAD = 0.08; // seconds between arrival and playing
 export const audio = {
   listening: new Set(store('listening') || []),
   volume: store('volume') ?? 0.8,
+  levels: store('levels') || {}, // volume of single receivers, 1 = normal
+  solo: null,
   clip: null, // id of the transmission being replayed
+  taping: null, // { id, parts, rate, since }
+  heard: new Map(), // receiver → loudness of the last frame, for meters
 
   start() {
     if (this.ctx) { this.ctx.resume(); return; }
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
     this.gain = this.ctx.createGain();
     this.gain.gain.value = this.volume;
-    this.gain.connect(this.ctx.destination);
+    // A gentle limiter: several people may speak at once.
+    const lim = this.ctx.createDynamicsCompressor();
+    Object.assign(lim.threshold, { value: -8 }); lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = .003; lim.release.value = .15;
+    this.gain.connect(lim).connect(this.ctx.destination);
     this.heads = new Map();
+    this.strips = new Map();
     this.sock = connect(wsURL('/api/audio'), { open: () => this.update(), message: b => this.play(b) });
   },
   update() { this.sock?.send(JSON.stringify({ listen: [...this.listening] })); },
@@ -26,25 +35,51 @@ export const audio = {
     this.update();
     emit('listening');
   },
-  setVolume(v) {
-    this.volume = v;
-    store('volume', v);
-    if (this.gain) this.gain.gain.value = v;
+  setVolume(v) { this.volume = v; store('volume', v); if (this.gain) this.gain.gain.value = v; emit('volume'); },
+  setLevel(id, v) { this.levels[id] = v; store('levels', this.levels); this.mix(); },
+  setSolo(id) { this.solo = this.solo === id ? null : id; this.mix(); emit('listening'); },
+  mix() { for (const [id, g] of this.strips || []) g.gain.value = this.solo && this.solo !== id ? 0 : this.levels[id] ?? 1; },
+  strip(id) {
+    let g = this.strips.get(id);
+    if (!g) { g = this.ctx.createGain(); g.connect(this.gain); this.strips.set(id, g); this.mix(); }
+    return g;
   },
   // Frames of one receiver play back to back. If they come late, playback
-  // jumps to live again, so delay never builds up.
+  // jumps to live again, so delay never builds up. A frame is always 20 ms;
+  // its length gives the sample rate.
   play(buf) {
-    const id = new DataView(buf).getUint32(0, true), pcm = new Int16Array(buf, 4);
-    const b = this.ctx.createBuffer(1, pcm.length, 16000), d = b.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = pcm[i] / 32768;
+    const id = new DataView(buf).getUint32(0, true), pcm = new Int16Array(buf, 4), rate = pcm.length * 50;
+    const b = this.ctx.createBuffer(1, pcm.length, rate), d = b.getChannelData(0);
+    let sum = 0;
+    for (let i = 0; i < d.length; i++) { d[i] = pcm[i] / 32768; sum += d[i] * d[i]; }
+    this.heard.set(id, [Math.sqrt(sum / d.length), performance.now()]);
+    if (this.taping?.id === id) { this.taping.parts.push(pcm); this.taping.rate = rate; }
     const t = this.ctx.currentTime;
     let at = this.heads.get(id) || 0;
     if (at < t + 0.005 || at > t + 0.5) at = t + LEAD;
     const s = this.ctx.createBufferSource();
     s.buffer = b;
-    s.connect(this.gain);
+    s.connect(this.strip(id));
     s.start(at);
     this.heads.set(id, at + b.duration);
+  },
+  loudness(id) { const h = this.heard.get(id); return h && performance.now() - h[1] < 120 ? h[0] : 0; },
+  // tape records a receiver to a WAV file until called again.
+  tape(id, title) {
+    const r = this.taping;
+    if (r) {
+      this.taping = null;
+      emit('taping');
+      if (!r.parts.length) { toast('Nothing was heard, so there is nothing to save', 'info'); return; }
+      const n = r.parts.reduce((k, p) => k + p.length, 0), v = new DataView(new ArrayBuffer(44)), s = (at, w) => [...w].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+      s(0, 'RIFF'); v.setUint32(4, 36 + 2 * n, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, r.rate, true); v.setUint32(28, 2 * r.rate, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, 2 * n, true);
+      const url = URL.createObjectURL(new Blob([v, ...r.parts], { type: 'audio/wav' }));
+      el('a', { href: url, download: `${r.title}.wav` }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      return;
+    }
+    this.taping = { id, parts: [], since: Date.now(), title };
+    emit('taping');
   },
   async replay(id) {
     this.start();

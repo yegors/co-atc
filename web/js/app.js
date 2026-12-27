@@ -1,39 +1,37 @@
-// Entry point: navigation and the top bar.
-import { $, el, icon, text, ago, store } from './util.js';
-import { state, on, start, now, seconds, choose } from './live.js';
-import * as airspace from './airspace.js';
-import * as strips from './strips.js';
-import * as comms from './comms.js';
+// Entry point: navigation, the top bar and the keyboard.
+import { $, el, icon, text, store, typing } from './util.js';
+import { state, on, start, now, realNow, choose, filter, filterKeys, setFilter } from './live.js';
+import * as scope from './scope.js';
+import * as traffic from './traffic.js';
+import * as flight from './flight.js';
+import * as alerts from './alerts.js';
+import * as deck from './deck.js';
+import * as wx from './wx.js';
+import * as replay from './replay.js';
+import * as tools from './tools.js';
 import * as radios from './radios.js';
 import * as assistant from './assistant.js';
 import * as settings from './settings.js';
 
-const views = { airspace: ['Airspace', 'map'], radios: ['Radios', 'radio'], settings: ['Settings', 'settings'] };
+const views = { airspace: ['Airspace', 'target'], radios: ['Radios', 'radio'], settings: ['Setup', 'settings'] };
+const view = () => document.body.dataset.view;
 
-function show(view) {
-  if (!views[view]) view = 'airspace';
-  document.body.dataset.view = view;
-  document.title = `${views[view][0]} · co-atc`;
-  for (const b of $('nav').children) b.setAttribute('aria-current', b.dataset.key === view ? 'page' : 'false');
-  radios.show(view === 'radios');
-  settings.show(view === 'settings');
+function show(v) {
+  if (!views[v]) v = 'airspace';
+  document.body.dataset.view = v;
+  document.title = `${views[v][0]} · co-atc`;
+  for (const b of $('nav').children) b.setAttribute('aria-current', b.dataset.key === v ? 'page' : 'false');
+  radios.show(v === 'radios');
+  settings.show(v === 'settings');
 }
-for (const [k, [label, i]] of Object.entries(views)) $('nav').append(el('a', { href: '#' + k, 'data-key': k }, icon(i), el('span', {}, label)));
+for (const [k, [label, i]] of Object.entries(views)) $('nav').append(el('a', { href: '#' + k, 'data-key': k, title: label }, icon(i), el('span', {}, label)));
 addEventListener('hashchange', () => show(location.hash.slice(1)));
 
 function bar() {
-  const s = state.status, w = state.weather;
-  const list = k => (s?.runways || []).filter(r => r[k] >= .15).sort((a, b) => b[k] - a[k]).map(r => r.runway).join(' ');
-  text($('rwy-arr'), list('arrivals') || '–');
-  text($('rwy-dep'), list('departures') || '–');
-  const wind = w?.wind_kt === undefined ? '' : w.wind_kt === 0 ? 'Calm' : `${w.wind_dir === undefined ? 'VRB' : String(w.wind_dir).padStart(3, '0') + '°'} ${w.wind_kt}${w.gust_kt ? 'G' + w.gust_kt : ''} kt`;
-  $('wx').hidden = !wind;
-  text($('wx-wind'), wind);
-  text($('wx-qnh'), w?.qnh ? `${(w.qnh / 33.8639).toFixed(2)}″` : '');
-  text($('wx-cat'), w?.category || '');
-  $('wx-cat').className = `cat ${w?.category || ''}`;
-  text($('utc'), new Date(now() * 1000).toISOString().slice(11, 19));
-
+  const s = state.status, d = new Date(now() * 1000);
+  wx.header();
+  text($('utc'), d.toISOString().slice(11, 19));
+  text($('local'), d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
   const problems = [];
   if (!state.online) problems.push('Reconnecting…');
   else if (s) {
@@ -43,50 +41,48 @@ function bar() {
   }
   const h = $('health');
   h.classList.toggle('bad', problems.length > 0);
-  text(h.lastChild, problems[0] || `${s?.positions ?? 0} aircraft${s?.internet ? ' (internet)' : ''}`);
+  text(h.lastChild, problems[0] || (s ? `${s.positions} aircraft${s.internet ? ' (internet)' : ''}` : ''));
   h.title = problems.join('\n') || (s ? `${s.adsb.rate} messages a second, farthest aircraft ${s.range_nm} nm` : '');
 }
 
-function weather() {
-  const w = state.weather, box = $('wx-pop');
-  if (!w) return;
-  const part = (t, body) => body ? [el('h3', {}, t), el('p', { class: 'raw' }, body)] : [];
-  box.replaceChildren(...part('Report', w.metar), ...part('Forecast', w.taf?.replace(/ (FM\d|BECMG|TEMPO|PROB|RMK)/g, '\n$1')),
-    ...(w.notams?.length ? [el('details', {}, el('summary', {}, `${w.notams.length} notices (NOTAM)`), ...w.notams.map(n => el('p', { class: 'raw' }, n)))] : []),
-    el('p', { class: 'note' }, w.error ? `Last update failed: ${w.error}` : w.fetched ? `Fetched ${ago(now() - seconds(w.fetched))} ago` : ''));
-}
+const fold = open => { document.body.classList.toggle('no-side', !open); $('fold').replaceChildren(icon(open ? 'right' : 'left')); $('fold').setAttribute('aria-label', open ? 'Hide the panel' : 'Show the panel'); store('side', open); };
+fold(store('side') ?? true);
+$('fold').onclick = () => fold(document.body.classList.contains('no-side'));
+$('wx-close').append(icon('close'));
 
-// Side panels fold away; the choice is remembered. A phone has room for one.
-const narrow = matchMedia('(max-width: 900px)'), folds = {};
-for (const side of ['left', 'right']) {
-  const b = $(`fold-${side}`), key = `panel-${side}`;
-  const set = open => {
-    document.body.classList.toggle(`no-${side}`, !open);
-    b.replaceChildren(icon(open === (side === 'left') ? 'left' : 'right'));
-    b.setAttribute('aria-expanded', open);
-    if (!narrow.matches) store(key, open);
-    if (open && narrow.matches) folds[side === 'left' ? 'right' : 'left']?.(false);
-  };
-  folds[side] = set;
-  set(narrow.matches ? side === 'right' : store(key) ?? true);
-  b.onclick = () => set(document.body.classList.contains(`no-${side}`));
+const cycle = (list, v) => list[(list.indexOf(v) + 1) % list.length];
+function airspaceKey(e) {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, pan = (x, y) => { scope.map.x += x / scope.map.size; scope.map.y += y / scope.map.size; scope.follow.on = false; };
+  if (/^[0-9]$/.test(k)) { traffic.togglePhase(filterKeys[(+k + 9) % 10]); return true; }
+  const act = {
+    Escape: () => { tools.closePops() || (!$('place').hidden && ($('place').hidden = true)) || wx.closeWx() || deck.closeComms() || assistant.close() || scope.clearRulers() || (state.selected ? choose(null) : state.replay && replay.toggleReplay()); },
+    Tab: () => traffic.step(e.shiftKey ? -1 : 1), '/': () => { fold(true); choose(null); $('search').focus(); },
+    a: () => setFilter({ air: !filter.air }), g: () => setFilter({ ground: !filter.ground }), f: flight.toggleFollow, h: scope.home, m: () => scope.setTool('ruler'), r: replay.toggleReplay, c: tools.nextBase, '?': tools.help,
+    l: () => scope.setCfg({ labels: cycle([0, 1, 2, 3], scope.cfg.labels) }), v: () => scope.setCfg({ vector: cycle([0, .5, 1, 2, 5], scope.cfg.vector) }),
+    ArrowLeft: () => pan(-80, 0), ArrowRight: () => pan(80, 0), ArrowUp: () => pan(0, -80), ArrowDown: () => pan(0, 80),
+    '+': () => scope.map.zoomAt(scope.map.w / 2, scope.map.h / 2, .5), '=': () => scope.map.zoomAt(scope.map.w / 2, scope.map.h / 2, .5), '-': () => scope.map.zoomAt(scope.map.w / 2, scope.map.h / 2, -.5),
+  }[k];
+  if (!act) return false;
+  act();
+  return true;
 }
-
 addEventListener('keydown', e => {
-  if (e.target.matches('input, textarea, select') || e.ctrlKey || e.metaKey) return;
-  if (e.key === 'Escape') choose(null);
-  if (e.key === '/' && document.body.dataset.view === 'airspace') { e.preventDefault(); $('search').focus(); }
+  if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+  if (typing(e)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.target.matches?.('input[type=range]') && e.key.startsWith('Arrow')) return;
+  // Buttons keep Space and Enter; Tab moves the focus unless the scope has it.
+  const free = e.target === document.body || e.target.tagName === 'CANVAS';
+  if (e.key === 'Tab' && !free || (e.key === ' ' || e.key === 'Enter') && !free) return;
+  if (view() === 'radios') { radios.key(e); return; }
+  if (view() !== 'airspace') return;
+  if (e.key === ' ') { if (assistant.enabled()) { e.preventDefault(); if (!e.repeat) assistant.talk(); } return; }
+  if (airspaceKey(e)) e.preventDefault();
 });
+addEventListener('keyup', e => { if (e.key === ' ') assistant.release(); });
+addEventListener('blur', () => assistant.release());
 
-narrow.onchange = () => { folds.left(!narrow.matches && (store('panel-left') ?? true)); folds.right(narrow.matches || (store('panel-right') ?? true)); };
-on('weather', weather);
 on('area', a => { text($('station'), a.home.ident ? a.home.iata || a.home.ident : ''); $('station').title = a.home.name || ''; $('welcome').hidden = !!a.home.ident; });
-airspace.start();
-strips.start();
-comms.start();
-radios.start();
-assistant.start();
-settings.start();
+for (const m of [scope, traffic, flight, alerts, deck, wx, replay, tools, radios, assistant, settings]) m.start();
 show(location.hash.slice(1));
 start();
 bar();

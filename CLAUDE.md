@@ -29,12 +29,14 @@ The web files are built into the binary, so UI changes need a build too. There i
 | `internal/weather`, `internal/cloud` | internet sources, all optional |
 | `internal/core` | connects everything; settings; assistant tools |
 | `internal/server` | HTTP and WebSocket API |
-| `web` | interface: plain ES modules on canvas |
+| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` and `waterfall` receiver console, `live` shared state, `geo` calculations |
 
 ## Rules
 
 - `radio` and below know nothing of aircraft; `atc` knows nothing of samples. They meet in `core`.
 - Nothing that handles live data may wait for a client, the disk or the internet. Queues are bounded and drop.
+- Distances for ATC logic are from the airport. `Aircraft.Distance` is from the antenna, which stands elsewhere.
+- Interface colours: green active, cyan set by crew, amber caution, red warning, magenta predicted.
 - Unknown is `nil`, never zero. Every value has a receive time.
 - Receive only. No transmit code; bias tee stays off.
 - Do not copy code from GPL projects. Credit ideas in a comment and in CREDITS.md.

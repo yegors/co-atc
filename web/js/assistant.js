@@ -44,8 +44,9 @@ function play(b64) {
 }
 function hush() { for (const s of playing) s.stop(); playing = []; head = 0; }
 
-async function talk() {
+export async function talk() {
   if (mic) return;
+  $('ask').hidden = false;
   if (!isSecureContext) {
     say('bad', 'Browsers only allow the microphone on secure pages.').append(' ', el('a', { href: `https://${location.hostname}:8443/` }, 'Open the secure address'), ' and accept its certificate.');
     return;
@@ -75,7 +76,7 @@ async function talk() {
     m.ctx.createMediaStreamSource(m.stream).connect(tap);
   } catch (e) { say('bad', `The microphone cannot be used: ${e.message}`); release(); }
 }
-function release() {
+export function release() {
   const m = mic;
   if (!m) return;
   mic = null;
@@ -88,10 +89,17 @@ function release() {
   send({ type: 'end' });
 }
 
+export const enabled = () => !!state.settings?.assistant.enabled;
+function show(on) { $('ask').hidden = !on; $('ask-open').setAttribute('aria-expanded', on); if (on) $('ask-text').focus({ preventScroll: true }); }
+export const close = () => $('ask').hidden ? false : (show(false), true);
+
 export function start() {
+  $('ask-close').append(icon('close'));
+  $('ask-close').onclick = close;
+  $('ask-open').onclick = () => show($('ask').hidden);
   $('talk').append(icon('mic'));
   $('ask-send').append(icon('send'));
-  on('settings', s => { $('ask').hidden = !s.assistant.enabled; });
+  on('settings', s => { $('advisory').hidden = !s.assistant.enabled; if (!s.assistant.enabled) $('ask').hidden = true; });
   $('ask').querySelector('form').onsubmit = e => {
     e.preventDefault();
     const q = $('ask-text').value.trim();

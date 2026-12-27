@@ -8,7 +8,11 @@ A self-contained station for watching and listening to the airspace around an ai
 - **Radio:** any number of AM and FM channels at once from each radio, live in the browser. Every transmission is logged and can be replayed for as long as it stays in memory.
 - **Transcription (optional):** through OpenAI or any compatible local server. Only speech is sent. Aircraft named in the text are linked to the map.
 - **Assistant (optional):** ask about the traffic by text or voice.
-- **Radio bench:** spectrum, waterfall, click to listen, drag to tune, gains.
+- **Scope:** target table with phase filters, arrival sequence with spacing, cockpit instruments for the selected aircraft, predicted path, conflict warnings, measuring, winds measured by aircraft, and replay of the last 7 days. FAA charts, satellite, rain radar and airspace as layers. Press `?` for the keys.
+- **Receiver console:** every radio is a receiver of its own, with its own dial, mode (AM, NFM, WFM, USB, LSB, CW), filter, squelch and step, and they can all play at once. Zoomable spectrum and waterfall, close-up of the channel, seek, recording, and a mixer for the channels.
+
+![Receiver console](docs/radios.png)
+
 - **For other programs:** raw samples, audio, spectrum, aircraft and events over the LAN, plus rtl_tcp and Beast. See [docs/radio_api.md](docs/radio_api.md).
 
 It needs no other software: no readsb, rtl_airband, SoapySDR, ffmpeg or web server.
@@ -33,9 +37,9 @@ go build -o bin/co-atc ./cmd/co-atc
 ./bin/co-atc                # http://localhost:8000, https on 8443
 ```
 
-1. **Settings:** enter the airport's ICAO code.
+1. **Setup:** enter the airport's ICAO code.
 2. **Radios:** turn on the radio with the 1090 MHz antenna and tune it to 1090 MHz with a 2.4 MHz span. Aircraft appear within seconds.
-3. **Radios:** tune another radio to the airband and add receivers.
+3. **Radios:** tune another radio to the airband and save channels.
 
 The user running it needs access to the USB devices, normally through a udev rule. [deploy/co-atc.service](deploy/co-atc.service) is an example systemd unit.
 
@@ -50,7 +54,7 @@ Everything else is set in the browser and applies at once.
 
 ## Without a 1090 MHz radio
 
-Under Settings, Aircraft reception, co-atc can use aircraft data from [adsb.lol](https://adsb.lol). It is slower, and is only used while no radio receives aircraft.
+Under Setup, Aircraft reception, co-atc can use aircraft data from [adsb.lol](https://adsb.lol). It is slower, and is only used while no radio receives aircraft.
 
 ## Storage
 

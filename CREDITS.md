@@ -14,6 +14,8 @@ All code here is our own. These projects were studied for how the hardware behav
 
 **Data built in:** aircraft register from [tar1090-db](https://github.com/wiedehopf/tar1090-db); airports, runways, frequencies and navaids from [OurAirports](https://ourairports.com/data/) (public domain); airlines from [OpenFlights](https://openflights.org/data) (ODbL).
 
-**Online, all optional:** map by [OpenFreeMap](https://openfreemap.org) © [OpenMapTiles](https://www.openmaptiles.org/), data from [OpenStreetMap](https://www.openstreetmap.org/copyright); weather by [aviationweather.gov](https://aviationweather.gov); notices by [Windy](https://www.windy.com); aircraft by [adsb.lol](https://adsb.lol) (ODbL).
+**Font:** [B612](https://github.com/polarsys/b612), made for Airbus cockpit displays (SIL Open Font License 1.1, `web/fonts/OFL.txt`).
+
+**Online, all optional:** map by [OpenFreeMap](https://openfreemap.org) © [OpenMapTiles](https://www.openmaptiles.org/), data from [OpenStreetMap](https://www.openstreetmap.org/copyright); weather by [aviationweather.gov](https://aviationweather.gov); notices by [Windy](https://www.windy.com); aircraft by [adsb.lol](https://adsb.lol) (ODbL); charts by FAA Aeronautical Information Services; satellite pictures by Esri, Maxar and Earthstar Geographics; rain radar by [Iowa State University](https://mesonet.agron.iastate.edu) (NEXRAD) and Environment and Climate Change Canada; clouds by NOAA nowCOAST; airspace by [openAIP](https://www.openaip.net) through ADS-B Exchange.
 
 **Libraries:** [gorilla/websocket](https://github.com/gorilla/websocket), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite).

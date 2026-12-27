@@ -8,8 +8,8 @@ const mercY = lat => 0.5 - Math.asinh(Math.tan(clamp(lat, -85, 85) * Math.PI / 1
 const mercX = lon => lon / 360 + 0.5;
 
 export class SlippyMap {
-  constructor(canvas, { lat, lon, zoom, tiles, draw, click, move }) {
-    Object.assign(this, { canvas, tiles, draw, click, move, zoom, x: mercX(lon), y: mercY(lat) });
+  constructor(canvas, { lat, lon, zoom, base, draw, click, move, grab, menu }) {
+    Object.assign(this, { canvas, base, draw, click, move, grab, menu, zoom, x: mercX(lon), y: mercY(lat) });
     this.g = canvas.getContext('2d');
     this.pointers = new Map();
     this.goal = null;
@@ -32,12 +32,14 @@ export class SlippyMap {
     const x = (px - this.w / 2) / this.size + this.x, y = (py - this.h / 2) / this.size + this.y;
     return [Math.atan(Math.sinh((0.5 - y) * 2 * Math.PI)) * 180 / Math.PI, (x - 0.5) * 360];
   }
+  // frame is what tile layers need to know, in pixels of the whole world.
+  get frame() { return [this.x * this.size - this.w / 2, this.y * this.size - this.h / 2, this.size, this.w, this.h]; }
   // pixels per nautical mile at a latitude
   scale(lat) { return this.size / (21639 * Math.cos(lat * Math.PI / 180)); }
 
   zoomAt(px, py, delta) {
     const before = [(px - this.w / 2) / this.size + this.x, (py - this.h / 2) / this.size + this.y];
-    this.zoom = clamp(this.zoom + delta, 4, 17);
+    this.zoom = clamp(this.zoom + delta, 4, 18);
     this.x = before[0] - (px - this.w / 2) / this.size;
     this.y = before[1] - (py - this.h / 2) / this.size;
     this.goal = null;
@@ -62,13 +64,19 @@ export class SlippyMap {
       this.zoomAt(...at(e), clamp(-e.deltaY * (e.deltaMode ? 20 : 1), -120, 120) / (e.ctrlKey ? 120 : 260));
     }, { passive: false });
     c.addEventListener('pointerdown', e => {
+      if (e.button === 2) return;
+      document.activeElement?.blur(); // so that the keys work the scope
       c.setPointerCapture(e.pointerId);
+      // Something under the pointer may want the drag: a data block, a ruler.
+      const hold = this.pointers.size ? null : this.grab?.(...at(e), e);
+      if (hold) { this.held = hold; return; }
       this.pointers.set(e.pointerId, at(e));
       if (this.pointers.size === 1) moved = 0;
       spread = 0;
     });
     c.addEventListener('pointermove', e => {
       const old = this.pointers.get(e.pointerId), p = at(e);
+      if (this.held) { this.held.move(...p); return; }
       if (!old) { this.hover?.(...p); return; }
       this.pointers.set(e.pointerId, p);
       if (this.pointers.size === 1) {
@@ -81,14 +89,16 @@ export class SlippyMap {
         moved = 99;
       }
     });
+    c.addEventListener('contextmenu', e => { e.preventDefault(); this.menu?.(...at(e)); });
     const up = e => {
+      if (this.held) { this.held.up?.(...at(e)); this.held = null; return; }
       const p = this.pointers.get(e.pointerId);
       this.pointers.delete(e.pointerId);
       if (p && e.type === 'pointerup' && moved <= 4 && !this.pointers.size) this.click?.(...p);
     };
     c.addEventListener('pointerup', up);
     c.addEventListener('pointercancel', up);
-    c.addEventListener('dblclick', e => this.zoomAt(...at(e), 1));
+    c.addEventListener('dblclick', e => { if (!e.shiftKey) this.zoomAt(...at(e), 1); });
     c.addEventListener('keydown', e => {
       const pan = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
       if (pan) this.panBy(...pan);
@@ -110,7 +120,7 @@ export class SlippyMap {
     const g = this.g;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
-    if (this.tiles) this.tiles.draw(g, this.x * this.size - this.w / 2, this.y * this.size - this.h / 2, this.size, this.w, this.h);
+    this.base?.(g, this);
     this.draw?.(g, this);
   }
 }

@@ -4,81 +4,128 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0c1315">
+<meta name="theme-color" content="#0a1012">
 <title>co-atc</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%235ed68c' d='M12 1c1 0 1.6 1.6 1.6 3.4v4.8L23 16.200v2.300L13.600 15.700v5.100l3 2.400H7.400l3-2.400v-5.100L1 18.500v-2.300l9.400-7V4.400C10.400 2.600 11 1 12 1Z'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='%234fe08a' stroke-width='2' d='M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-9 6-6'/><circle cx='12' cy='12' r='2' fill='%234fe08a'/></svg>">
+<link rel="preload" href="fonts/b612-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="js/app.js"></script>
 </head>
 <body data-view="airspace">
 <header id="bar">
-  <a id="brand" href="#airspace">co-atc <b id="station"></b></a>
+  <a id="brand" href="#airspace">CO-ATC<b id="station"></b></a>
   <nav id="nav" aria-label="Main"></nav>
-  <div id="ops">
-    <dl class="rwy" title="Runways in use, worked out from the traffic">
-      <div><dt>Landing</dt><dd id="rwy-arr">–</dd></div>
-      <div><dt>Departing</dt><dd id="rwy-dep">–</dd></div>
-    </dl>
-    <button id="wx" type="button" popovertarget="wx-pop" hidden><span id="wx-wind"></span><span id="wx-qnh"></span><span id="wx-cat"></span></button>
-    <time id="utc-wrap" title="UTC"><span id="utc"></span>Z</time>
-    <span id="health" role="status"><i></i><span></span></span>
-  </div>
+  <dl id="field">
+    <div class="rw"><dt>ARR</dt><dd id="rwy-arr" title="Runways used for landing, worked out from the traffic">–</dd></div>
+    <div class="rw"><dt>DEP</dt><dd id="rwy-dep" title="Runways used for take-off, worked out from the traffic">–</dd></div>
+    <div><dt>WIND</dt><dd><svg id="wx-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 11 2.500 4H5V1h2v3h2.500Z"/></svg><span id="wx-wind">–</span></dd></div>
+    <div><dt>ALTM</dt><dd id="wx-qnh">–</dd></div>
+    <div class="opt1"><dt>TEMP</dt><dd id="wx-temp">–</dd></div>
+    <div class="opt1"><dt>CAT</dt><dd id="wx-cat">–</dd></div>
+  </dl>
+  <div id="wx-buttons"><button type="button" data-wx="metar">METAR</button><button type="button" data-wx="taf">TAF</button><button type="button" data-wx="notam">NOTAM<em id="notam-n">0</em></button><button type="button" data-wx="winds">WINDS</button></div>
+  <span id="health" role="status"><i></i><span></span></span>
+  <div id="clocks"><time><span id="utc"></span><small>UTC</small></time><time class="local"><span id="local"></span><small>LCL</small></time></div>
 </header>
-<div id="wx-pop" class="pop" popover></div>
 
 <main id="airspace">
-  <canvas id="map" tabindex="0" aria-label="Map of aircraft. The list on the right has the same aircraft."></canvas>
+  <div id="stage">
+    <canvas id="map" tabindex="0" aria-label="Radar scope. The target table lists the same aircraft."></canvas>
+    <div id="rail" role="toolbar" aria-label="Map tools"></div>
+    <div id="layers" class="pop" hidden></div>
+    <div id="display" class="pop" hidden></div>
+    <div id="alerts" aria-live="polite" hidden></div>
+    <div id="place" class="pop" hidden></div>
+    <section id="wx" class="pop" aria-label="Weather" hidden>
+      <header><div id="wx-tabs" class="tabs" role="tablist"><button type="button" role="tab" data-tab="metar">METAR</button><button type="button" role="tab" data-tab="taf">TAF</button><button type="button" role="tab" data-tab="notam">NOTAM</button><button type="button" role="tab" data-tab="winds">Winds aloft</button></div><button id="wx-close" type="button" class="tool" aria-label="Close"></button></header>
+      <div id="wx-body"></div>
+    </section>
+    <section id="comms" class="pop" aria-label="Channels and log" hidden>
+      <header><h2 id="comms-title"></h2><input id="log-search" type="search" placeholder="Search" aria-label="Search the log"><button id="comms-close" type="button" class="tool" aria-label="Close"></button></header>
+      <ul id="comms-channels"></ul>
+      <ol id="log"></ol><p id="log-none" class="note"></p>
+    </section>
+    <section id="ask" class="pop" aria-label="Advisory" hidden>
+      <header><h2>Advisory</h2><button id="ask-close" type="button" class="tool" aria-label="Close"></button></header>
+      <div id="ask-log" aria-live="polite"></div>
+      <form><input id="ask-text" autocomplete="off" placeholder="Ask about the traffic" aria-label="Question"><button id="ask-send" class="tool" title="Send" aria-label="Send"></button></form>
+    </section>
+    <section id="replay" aria-label="Replay" hidden>
+      <button id="rp-play" type="button" class="tool"></button><output id="rp-time"></output>
+      <div id="rp-line"><div id="rp-busy" aria-hidden="true"></div><input id="rp-at" type="range" min="0" max="1000" step="0.1" aria-label="Time"></div>
+      <select id="rp-span" aria-label="Period"><option value="1">Last hour</option><option value="3">3 hours</option><option value="6">6 hours</option><option value="24">24 hours</option></select>
+      <select id="rp-speed" aria-label="Speed"><option value="1">1×</option><option value="5">5×</option><option value="10" selected>10×</option><option value="30">30×</option><option value="60">60×</option></select>
+      <button id="rp-close" type="button">Back to live</button>
+    </section>
+    <p id="credit"></p>
+    <button id="fold" type="button" aria-controls="side"></button>
+    <div id="welcome" hidden><h2>Which airport is this?</h2><p>co-atc needs your airport to work out runways, arrivals and departures.</p><a class="button primary" href="#settings">Choose the airport</a></div>
+  </div>
 
-  <aside id="left" class="panel" aria-label="Radio">
-    <div class="head"><h2>Radio</h2><label class="volume" title="Volume"><span class="sr">Volume</span><input id="volume" type="range" min="0" max="1.5" step="0.01"></label></div>
-    <div id="channels"></div>
-    <div class="bar-row">
-      <div id="log-tabs" role="tablist"><button type="button" role="tab" data-tab="said" aria-selected="true">Transmissions</button><button type="button" role="tab" data-tab="happened" aria-selected="false">Movements</button></div>
-      <input id="log-search" type="search" placeholder="Search" aria-label="Search the log">
-    </div>
-    <p id="log-empty" class="empty"></p>
-    <ol id="log"></ol>
+  <aside id="side" aria-label="Traffic">
+    <section id="list">
+      <div id="list-tabs" class="tabs" role="tablist"><button type="button" role="tab" data-tab="targets">Targets</button><button type="button" role="tab" data-tab="sequence">Sequence</button><button type="button" role="tab" data-tab="events">Movements</button><span id="shown"></span></div>
+      <div id="targets-view">
+        <div id="filters">
+          <div class="line"><input id="search" type="search" placeholder="Callsign, type, squawk, runway" aria-label="Search aircraft"><button id="f-air" type="button" class="chip" title="In the air (A)"><span>AIR</span><small></small></button><button id="f-ground" type="button" class="chip" title="On the ground (G)"><span>GND</span><small></small></button><button id="f-lost" type="button" class="chip" title="Aircraft that are no longer heard"><span>LOST</span></button></div>
+          <div id="phases" role="group" aria-label="Flight phases"></div>
+          <div class="line"><span class="cap">ALT</span><div id="alt"><input id="alt-lo" type="range" min="0" max="45000" step="500" aria-label="Lowest altitude"><input id="alt-hi" type="range" min="0" max="45000" step="500" aria-label="Highest altitude"></div><output id="alt-text"></output><button id="f-reset" type="button" class="link" hidden>Reset</button></div>
+        </div>
+        <div id="columns"></div>
+        <div id="targets"></div><p id="nothing" class="note" hidden></p>
+      </div>
+      <div id="bays" hidden></div>
+      <div id="events-view" hidden><ol id="events"></ol><p id="events-none" class="note">Nothing has happened yet.</p></div>
+    </section>
+
+    <section id="flight" aria-label="Selected aircraft" hidden>
+      <header><div id="flight-tools" role="toolbar" aria-label="Aircraft tools"></div>
+        <div class="id"><h2 id="fl-name"></h2><span id="fl-phase" class="badge"></span></div><p id="fl-kind"></p><p id="fl-state"></p></header>
+      <div id="flight-tabs" class="tabs" role="tablist"><button type="button" role="tab" data-tab="flight">Flight</button><button type="button" role="tab" data-tab="track">Track</button><button type="button" role="tab" data-tab="near">Proximity</button><button type="button" role="tab" data-tab="comms">Radio</button></div>
+      <div id="pane">
+        <div id="tab-flight"><canvas id="pfd" role="img" aria-label="Speed, altitude and heading. The figures are listed below."></canvas><canvas id="profile" role="img" aria-label="Altitude and speed over time"></canvas><div id="facts"></div></div>
+        <div id="tab-track" hidden><ol id="phase-history"></ol><table><thead><tr><th>Time</th><th>Altitude</th><th>GS</th><th>NM</th></tr></thead><tbody id="track-rows"></tbody></table><p class="row"><button id="track-save" type="button">Save as CSV</button></p></div>
+        <div id="tab-near" hidden><label class="reach">Within <input id="reach" type="range" min="1" max="30"><output id="reach-text"></output></label><table><thead><tr><th>Aircraft</th><th>NM</th><th>Alt ±</th><th>Bearing</th><th>Closest</th></tr></thead><tbody id="near-rows"></tbody></table><p id="near-none" class="note">Nobody else this close.</p></div>
+        <div id="tab-comms" hidden><ul id="comms-rows"></ul><p id="comms-none" class="note"></p></div>
+      </div>
+    </section>
   </aside>
-  <button id="fold-left" class="folder" type="button" aria-label="Radio panel" aria-controls="left"></button>
 
-  <aside id="right" class="panel" aria-label="Aircraft">
-    <div class="head"><input id="search" type="search" placeholder="Search callsign, type, squawk, phase" aria-label="Search aircraft"></div>
-    <section id="card" hidden></section>
-    <p id="no-aircraft" class="empty" hidden></p>
-    <div id="strips"></div>
-  </aside>
-  <button id="fold-right" class="folder" type="button" aria-label="Aircraft panel" aria-controls="right"></button>
-
-  <section id="ask" aria-label="Assistant" hidden>
-    <div id="ask-log" aria-live="polite"></div>
-    <form><input id="ask-text" autocomplete="off" placeholder="Ask about the traffic" aria-label="Question"><button id="talk" type="button" class="tool" title="Hold to talk" aria-label="Hold to talk"></button><button id="ask-send" class="tool" title="Send" aria-label="Send"></button></form>
-  </section>
-  <div id="map-tools"></div>
-  <div id="layers" class="pop" popover></div>
-  <p id="credit"><a href="https://openfreemap.org" target="_blank" rel="noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></p>
-  <div id="welcome" hidden><h2>Which airport is this?</h2><p>co-atc needs your airport to work out runways, arrivals and departures.</p><a class="button primary" href="#settings">Choose the airport</a></div>
+  <footer id="deck" aria-label="Radio">
+    <div id="units"></div>
+    <section class="unit" id="advisory" hidden><button type="button" class="main" id="ask-open"><span class="lamp"></span><span class="what"><b>Advisory</b><small>hold Space to talk</small></span></button><button id="talk" type="button" class="more" title="Hold to talk" aria-label="Hold to talk"></button></section>
+    <label class="vol" title="Volume"><span id="volume-icon"></span><input class="master" type="range" min="0" max="1.500" step="0.01" aria-label="Volume"></label>
+  </footer>
 </main>
 
 <main id="radios">
-  <div id="radio-cards"></div>
-  <section id="bench" aria-label="Spectrum">
-    <form id="tune">
-      <label class="freq-in"><span class="sr">Frequency</span><input id="freq" inputmode="decimal" autocomplete="off" placeholder="118.350"> MHz</label>
-      <select id="mode" aria-label="Mode"><option value="am">AM</option><option value="nfm">Narrow FM</option><option value="wfm">Wide FM</option></select>
-      <label>Squelch <input id="squelch" type="number" min="0" max="40" value="6"> dB</label>
-      <button class="primary">Listen</button>
-      <button type="button" id="center" title="Move the radio so this frequency is in the middle">Center radio here</button>
-      <output id="cursor"></output>
-    </form>
-    <div id="scope" title="Click to listen. Drag to move the radio.">
-      <canvas id="spectrum"></canvas><canvas id="waterfall"></canvas><canvas id="overlay"></canvas>
-      <p id="scope-notice"></p>
+  <aside id="racks" aria-label="Radios"><h2>Radios</h2><ul id="rack"></ul><section id="front"></section></aside>
+  <section id="console">
+    <div id="dial">
+      <div id="set-title"><b></b><small></small></div>
+      <div id="readout">
+        <div id="digits" aria-label="Frequency. Scroll or click a digit to change it"></div>
+        <form id="freq-entry" hidden><input id="freq" inputmode="decimal" autocomplete="off" aria-label="Frequency in MHz"></form><span class="unit-mhz">MHz</span>
+        <button id="type-freq" type="button" class="tool" title="Type a frequency. Or just start typing" aria-label="Type a frequency"></button>
+        <div class="where"><b id="dial-name"></b><small id="dial-band"></small></div>
+      </div>
+      <div id="tuning" role="group" aria-label="Tuning"><button id="seek-down" type="button" title="Previous signal in view (P)" aria-label="Previous signal"></button><button id="down" type="button" title="One step down (←)" aria-label="Step down"></button><select id="step" aria-label="Step" title="Step"></select><button id="up" type="button" title="One step up (→)" aria-label="Step up"></button><button id="seek-up" type="button" title="Next signal in view (N)" aria-label="Next signal"></button></div>
+      <div id="actions"><button id="listen" type="button" title="Space"><span>Listen</span></button><button id="tape" type="button" title="Record the sound to a WAV file"><span>Record</span></button><button id="goto" type="button" aria-expanded="false" title="Airport, navaid and other frequencies (G)">Go to</button><button id="keep" type="button" title="Save as a channel">Save</button></div>
+      <div id="goto-pop" class="pop" hidden></div>
+      <div id="modes" class="seg" role="group" aria-label="Mode"></div>
+      <label class="knob">Filter <select id="width"></select></label>
+      <div id="smeter" title="Signal above noise. The marker is the squelch"><span id="s-lamp">OFF</span><div class="scale"><i id="s-bar"></i><u id="s-peak"></u><s id="s-squelch"></s></div><b id="s-text"></b><small id="s-level"></small><small id="s-offset"></small></div>
+      <label class="knob sq">Squelch <input id="squelch" type="range" min="0" max="40" step="1"><output id="squelch-text"></output></label>
     </div>
-    <div id="bench-controls"></div>
+    <canvas id="overview" aria-label="Whole window of the radio"></canvas>
+    <div id="scope-box"><canvas id="scope" tabindex="0" aria-label="Spectrum and waterfall"></canvas><p id="scope-notice"></p><p id="scope-hint"></p></div>
+    <div id="display-tools"></div>
   </section>
-  <aside id="rx" aria-label="Receivers">
-    <div class="head"><h2>Receivers</h2><button id="add-rx" type="button">Add receiver</button></div>
-    <ul id="rx-rows"></ul>
+  <aside id="right" aria-label="Channels">
+    <div id="closeups"><figure><figcaption>Channel</figcaption><canvas id="channel" role="img" aria-label="Close-up of the tuned channel"></canvas></figure><figure><figcaption>Sound</figcaption><canvas id="sound" role="img" aria-label="Spectrum of the sound"></canvas></figure></div>
+    <header><h2>Channels <small id="mixer-count"></small></h2><button id="mute-all" type="button">Mute all</button><button id="mixer-add" type="button" class="tool" title="Add a channel" aria-label="Add a channel"></button></header>
+    <div class="line"><input id="mixer-find" type="search" placeholder="Find a channel" aria-label="Find a channel"><label class="vol" title="Volume of everything"><input class="master" type="range" min="0" max="1.500" step="0.01" aria-label="Volume"></label></div>
+    <ul id="mixer"></ul>
   </aside>
 </main>
 

@@ -39,24 +39,25 @@ curl -X DELETE http://radio02:8000/api/radios/airspy/reservation   # when done
 ```
 
 - While reserved, only the same `who` can retune; others get status 409. When it ends, the radio returns to its previous settings.
-- `PATCH` accepts `enabled`, `freq`, `rate`, `gains` (`{"lna":8}`), `ppm`, `label`, `antenna`, `tcp_port`.
+- `PATCH` accepts `enabled`, `freq`, `rate`, `gains` (`{"lna":8}`), `ppm`, `label`, `antenna`, `tcp_port`, and `vfo`: `{freq, mode, width, squelch, step}`, the dial the web console remembers for this radio. Setting `vfo` changes nothing on the radio itself.
 - `GET /api/radios` lists each radio's limits (`caps`), settings and health. `missing` above 0 means the USB bus is losing samples.
+- `/api/iq` with `seconds=10` ends by itself and downloads as a file.
 - There is no transmit function, and antenna power (bias tee) is always off.
 
 ## Receivers and audio
 
 - `GET /api/receivers`: all channels with signal, noise, `open`, `last_heard`.
-- `POST /api/receivers` `{"name":"Guard","freq":121500000,"mode":"am","squelch":6,"group":"Tower"}`; also `PUT` and `DELETE /api/receivers/{id}`. Modes: `am`, `nfm`, `wfm`. Add `"temp":true` for one that vanishes when nobody listens.
+- `POST /api/receivers` `{"name":"Guard","freq":121500000,"mode":"am","squelch":6,"group":"Tower"}`; also `PUT` and `DELETE /api/receivers/{id}`. Modes: `am`, `nfm`, `wfm`, `usb`, `lsb`, `cw`. `width` is the filter in hertz, 0 for the usual one. `radio` ties it to one radio. Add `"temp":true` for one that vanishes when nobody listens.
 - `GET /api/audio.wav?rx=1,2` or `?group=Tower`: continuous 16 kHz WAV for VLC, ffmpeg or a transcriber.
-- `WS /api/audio`: send `{"listen":[1,2]}`; receive a `uint32` receiver id plus 20 ms of 16-bit PCM, only while someone is speaking.
+- `WS /api/audio`: send `{"listen":[1,2]}`; receive a `uint32` receiver id plus 20 ms of 16-bit PCM, only while someone is speaking. 320 samples (16 kHz), or 960 (48 kHz) in mode `wfm`: rate = samples × 50.
 
 ## Aircraft
 
 - `GET /api/aircraft`: everything in range. Missing fields are unknown, not zero. Units: feet, knots, ft/min, nautical miles, degrees (`track` true, `heading` magnetic).
-- `GET /api/aircraft/{hex}`: one aircraft with its whole `path`: `[unix seconds, lat, lon, altitude, ground speed]`.
+- `GET /api/aircraft/{hex}`: one aircraft with its whole `path`: `[unix seconds, lat, lon, altitude, ground speed]`, and its `phases` so far: `{at, phase, runway}`. `distance` and `bearing` are from the antenna, not the airport.
 - `phase`: `parked`, `taxi`, `takeoff`, `climb`, `departure`, `cruise`, `enroute`, `arrival`, `approach`, `landed`, `new`. `runway` is set when known.
 - `GET /api/events?limit=&before=&q=`: take-offs, landings, go-arounds, emergencies. `inferred` means concluded from the path, not received directly.
-- `GET /api/status`, `/api/area` (airport, runways, navaids), `/api/weather`.
+- `GET /api/status`, `/api/area` (airport, runways, navaids), `/api/weather`, `/api/weather/nearby` (other airports' reports, with position and flight category).
 - Beast format on TCP port 30005, for programs that expect readsb or dump1090.
 
 ## Transmissions
@@ -84,7 +85,7 @@ Kept for 7 days.
 | `receivers`, `radios` | 4 times a second, once a second |
 | `status`, `weather`, `area`, `settings` | on change; `status` every 2 s |
 
-`WS /api/radios/{id}/spectrum`: binary, about 15 per second. `uint32` centre in kHz, `uint32` rate, then one byte per bin (dBFS = value/2 - 140).
+`WS /api/radios/{id}/spectrum`: binary, little-endian, 20 per second. `float64` lowest and highest frequency shown, centre and rate of the radio; `uint32` n; n bins (up to 2048) of the part shown; 512 bins of the whole window. A bin is one byte: dBFS = value/2 - 140. Send `{"lo":118e6,"hi":119e6}` to zoom, zeros for everything. The finest bin is 500 Hz; for more, take `/api/iq` at a low rate.
 
 ## Settings
 
