@@ -274,3 +274,4 @@ Learned on the way:
 - **HackRF:** 18 and 20 MS/s are offered, see the USB measurements above. A new sample rate no longer takes a radio off the airband.
 - **Signal and sound:** the Signal tab is gone. Meter, channel and audio spectra, RDS, VOR and ADS-B figures sit in the right column above the sound, which shows who speaks, a level trace of the output, a list of everything monitored with volume, solo and hold, and a master mute that keeps them.
 - **Monitoring:** jumping to another channel, band or radio never stops what is heard; only tuning (steps, seek, the spectrum) takes the sound along. Unsaved frequencies also play on while the map is open.
+- **USB:** each radio now has its own USB controller. There the HackRF is clean at 20 MS/s (no overruns in 20 s and 55 s runs, load 0.73) and covers 129 of the 130 channels alone. The 1090 dongle failed on a USB-C hub and works directly on the computer.

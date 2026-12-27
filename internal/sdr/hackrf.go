@@ -74,7 +74,8 @@ func (d *hackrf) Caps() Caps {
 		// radio shares it, the HackRF's buffer runs over, thousands of times a
 		// second at 20 MS/s: 16 samples or more vanish each time, the phase of all
 		// signals jumps, and the noise around strong ones rises by up to 29 dB.
-		// Alone on the bus, 18 MS/s is clean and 20 loses 0.4%.
+		// Alone on its USB controller 20 MS/s is clean, though one controller here
+		// lost 0.4%.
 		Rates: []uint32{2e6, 4e6, 5e6, 8e6, 10e6, 12e6, 12.5e6, 15e6, 16e6, 16.2e6, 16.384e6, 18e6, 20e6},
 		Gains: []Gain{
 			{Name: "lna", Min: 0, Max: 40, Step: 8, Default: 16, Unit: "dB"},
