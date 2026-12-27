@@ -38,6 +38,9 @@ func NewBank(rate int) (*Bank, error) {
 	return &Bank{Rate: rate, n: n, fft: f, in: make([]complex64, n), fill: n / 2, x: make([]complex64, n)}, nil
 }
 
+// Pending returns how many samples wait for the next transform.
+func (b *Bank) Pending() int { return b.fill - b.n/2 }
+
 // Process feeds samples and calls frame for each completed transform.
 func (b *Bank) Process(iq []complex64, frame func(x []complex64, seq int)) {
 	for len(iq) > 0 {
@@ -92,6 +95,10 @@ func NewSlice(inRate, rate int, pass float64) (*Slice, error) {
 	}
 	return s, nil
 }
+
+// Delay is how much earlier than its place in the stream a signal comes out,
+// in seconds: the filter needs samples from both sides.
+func (s *Slice) Delay() float64 { return float64((s.m/2|1)-1) / 2 / float64(s.Rate) }
 
 // SetOffset selects the slice centre relative to the bank's centre.
 func (s *Slice) SetOffset(hz float64) {

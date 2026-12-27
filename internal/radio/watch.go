@@ -7,10 +7,11 @@ import (
 )
 
 // Watch delivers one band to fn for as long as ctx lives, from whichever
-// running radio covers it. prefer names a radio to use when it can. fn runs on
+// running radio covers it. prefer names a radio to use when it can. fn also gets the time
+// of the first sample; it runs on
 // the radio's goroutine and must copy what it keeps. source is told which
 // radio is in use, empty while there is none.
-func (m *Manager) Watch(ctx context.Context, freq uint64, rate uint32, width float64, prefer func() string, source func(id string), fn func(iq []complex64)) {
+func (m *Manager) Watch(ctx context.Context, freq uint64, rate uint32, width float64, prefer func() string, source func(id string), fn func(iq []complex64, at time.Time)) {
 	var cur *Radio
 	var remove func()
 	var whole bool // taking the radio's own samples rather than a slice
@@ -42,18 +43,19 @@ func (m *Manager) Watch(ctx context.Context, freq uint64, rate uint32, width flo
 		if best != cur || best != nil && exact != whole {
 			stop()
 			cur, whole = best, exact
+			r := best
 			switch {
 			case best == nil:
 				source("")
 			case exact:
-				remove = best.addRaw(&rawTap{fn: func(iq []complex64, center uint64, got uint32, _ int) {
+				remove = best.addRaw(&rawTap{fn: func(iq []complex64, center uint64, got uint32) {
 					if got == rate {
-						fn(iq)
+						fn(iq, r.at)
 					}
 				}})
 				source(best.ID)
 			default:
-				remove = best.addBand(&bandTap{freq: float64(freq), rate: int(rate), pass: width, fn: fn})
+				remove = best.addBand(&bandTap{freq: float64(freq), rate: int(rate), pass: width, fn: func(iq []complex64) { fn(iq, r.at) }})
 				source(best.ID)
 			}
 		}

@@ -106,7 +106,7 @@ func (m *Manager) rtlTCPClient(r *Radio, c net.Conn) {
 			}
 		}
 		var err error
-		if s, err = m.OpenIQ(IQRequest{Radio: r.ID, Freq: freq, Rate: min(rate, r.Status().Rate), Format: "cu8"}); err != nil {
+		if s, err = m.OpenIQ(IQRequest{Radio: r.ID, Freq: freq, Rate: min(rate, r.Status().Rate), Format: "cu8", Scale: -1, brief: true}); err != nil {
 			r.log.Warn("rtl_tcp stream", "error", err)
 			s = nil
 		}
@@ -128,6 +128,9 @@ func (m *Manager) rtlTCPClient(r *Radio, c net.Conn) {
 		case <-gone:
 			return
 		case b := <-data:
+			if b == nil {
+				return
+			}
 			c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if _, err := c.Write(b); err != nil {
 				return

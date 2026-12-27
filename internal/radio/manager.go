@@ -293,13 +293,18 @@ func (m *Manager) Reserve(id, who string, d time.Duration) (Status, error) {
 	return r.Status(), nil
 }
 
-// Release ends a reservation early.
-func (m *Manager) Release(id string) (Status, error) {
+// Release ends a reservation early. Only its holder may.
+func (m *Manager) Release(id, who string) (Status, error) {
 	r, err := m.Radio(id)
 	if err != nil {
 		return Status{}, err
 	}
 	r.mu.Lock()
+	if r.hold.active() && r.hold.Who != who {
+		h := r.hold
+		r.mu.Unlock()
+		return Status{}, &ReservedError{h}
+	}
 	r.hold = Reservation{}
 	r.mu.Unlock()
 	m.housekeeping()

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/yegors/co-atc/internal/usb"
 )
@@ -274,7 +275,7 @@ func (d *rtlsdr) SetBiasTee(on bool) error {
 	return nil
 }
 
-func (d *rtlsdr) Stream(ctx context.Context, fn func([]complex64, int)) error {
+func (d *rtlsdr) Stream(ctx context.Context, fn func([]complex64, int, time.Time)) error {
 	// Flush the chip's FIFO, then let it run.
 	if err := d.write(rtlBlockUSB, rtlEPACtl, 0x1002, 2); err != nil {
 		return err
@@ -288,13 +289,13 @@ func (d *rtlsdr) Stream(ctx context.Context, fn func([]complex64, int)) error {
 	}
 	const size = 32 << 10
 	iq := make([]complex64, size/2)
-	return pump(ctx, d.h, size, 24, 2, func(raw []byte, lost int) {
+	return pump(ctx, d.h, size, 24, 2, func(raw []byte, lost int, at time.Time) {
 		out := iq[:len(raw)/2]
 		raw = raw[:len(out)*2]
 		for i := range out {
 			out[i] = complex(lut[raw[2*i]], lut[raw[2*i+1]])
 		}
-		fn(out, lost)
+		fn(out, lost, at)
 	})
 }
 

@@ -49,8 +49,9 @@ type Health struct {
 	Error       string    `json:"error,omitempty"`
 	Since       time.Time `json:"since"`
 	ActualRate  float64   `json:"actual_rate"`
-	LostSamples uint64    `json:"lost_samples"` // dropped inside this computer
-	Missing     float64   `json:"missing"`      // fraction the radio never delivered, last 10 s
+	LostSamples uint64    `json:"lost_samples"`    // dropped inside this computer
+	Missing     float64   `json:"missing"`         // fraction the radio never delivered, last 10 s
+	Skipped     uint64    `json:"skipped_samples"` // never delivered by the radio, found by timing
 	Restarts    int       `json:"restarts"`
 	Level       float64   `json:"level"`    // dBFS
 	Clipping    float64   `json:"clipping"` // fraction of samples at full scale
@@ -78,18 +79,24 @@ type Radio struct {
 	viewer *spectrum
 	center uint64
 	rate   uint32
+	clock  clock
+	at     time.Time // when the first sample now being handed out was taken
 
 	recent [10]float64 // delivered rate in each of the last seconds
 	stats  struct {
-		samples, lost, clipped uint64
-		energy                 float64
-		measured               int
-		busy                   time.Duration
+		samples, lost, clipped, skipped uint64
+		energy                          float64
+		measured                        int
+		busy                            time.Duration
 	}
 }
 
+// Taps run on the radio's goroutine and may read Radio.at. gap, if set, tells
+// that samples are missing: immediately before the next ones, or, if ago is
+// not 0, about that many of the radio's samples earlier.
 type rawTap struct {
-	fn func(iq []complex64, center uint64, rate uint32, lost int)
+	fn  func(iq []complex64, center uint64, rate uint32)
+	gap func(lost, ago int, why string)
 }
 
 // bandTap receives one narrow band, cut from the wide stream.
@@ -98,6 +105,7 @@ type bandTap struct {
 	rate  int
 	pass  float64
 	fn    func(iq []complex64)
+	gap   func(lost, ago int, why string)
 	frame func(x []complex64, rate int, offset float64) // optional look at the full FFT
 	slice *dsp.Slice
 	seen  uint32 // input rate the slice was built for
@@ -208,13 +216,14 @@ func (r *Radio) stream(ctx context.Context) error {
 		return err
 	}
 	r.taps.Lock()
-	r.center, r.rate = cfg.Freq, cfg.Rate
+	r.center, r.rate, r.clock = cfg.Freq, cfg.Rate, clock{}
+	r.gap(0, 0, "the radio was restarted")
 	r.taps.Unlock()
 
 	r.recent = [10]float64{}
 	first := true
 	meter := time.Now()
-	return dev.Stream(ctx, func(iq []complex64, lost int) {
+	return dev.Stream(ctx, func(iq []complex64, lost int, at time.Time) {
 		if first {
 			first = false
 			meter = time.Now()
@@ -222,7 +231,7 @@ func (r *Radio) stream(ctx context.Context) error {
 			r.log.Info("radio running", "freq_mhz", float64(cfg.Freq)/1e6, "rate", cfg.Rate)
 		}
 		begin := time.Now()
-		r.block(bank, iq, lost)
+		r.block(bank, iq, lost, at)
 		r.stats.busy += time.Since(begin)
 		if el := time.Since(meter); el >= time.Second {
 			r.publishStats(el)
@@ -232,7 +241,7 @@ func (r *Radio) stream(ctx context.Context) error {
 }
 
 // block runs on the device's worker goroutine for every buffer of samples.
-func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int) {
+func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Time) {
 	s := &r.stats
 	s.samples += uint64(len(iq))
 	s.lost += uint64(lost)
@@ -247,14 +256,30 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int) {
 
 	r.taps.Lock()
 	defer r.taps.Unlock()
-	for t := range r.raw {
-		t.fn(iq, r.center, r.rate, lost)
+	if lost > 0 {
+		r.gap(lost, 0, "this computer was too busy")
 	}
+	began, skipped, good := r.clock.arrive(arrived, r.rate, len(iq), lost)
+	if skipped > 0 {
+		s.skipped += uint64(skipped)
+		r.gap(skipped, int(r.clock.n-good)-skipped-len(iq), "the radio skipped samples")
+	}
+	r.at = began
+	for t := range r.raw {
+		t.fn(iq, r.center, r.rate)
+	}
+	hop := time.Second / 1000 // a transform's news is its second half
+	done := began.Add(-time.Duration(bank.Pending()) * time.Second / time.Duration(r.rate))
 	bank.Process(iq, func(x []complex64, seq int) {
 		r.viewer.add(x, r.center, r.rate)
+		r.at, done = done, done.Add(hop)
 		for t := range r.bands {
 			offset := t.freq - float64(r.center)
+			was := t.on
 			t.on = math.Abs(offset)+t.pass/2 < float64(r.rate)/2
+			if was && !t.on && t.gap != nil {
+				t.gap(0, 0, "the radio was tuned away")
+			}
 			if !t.on {
 				continue
 			}
@@ -275,12 +300,27 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int) {
 	})
 }
 
+// gap tells every consumer about missing samples. The caller holds r.taps.
+func (r *Radio) gap(lost, ago int, why string) {
+	for t := range r.raw {
+		if t.gap != nil {
+			t.gap(lost, ago, why)
+		}
+	}
+	for t := range r.bands {
+		if t.gap != nil {
+			t.gap(lost, ago, why)
+		}
+	}
+}
+
 func (r *Radio) publishStats(el time.Duration) {
 	s := &r.stats
 	r.mu.Lock()
 	h := &r.health
 	h.ActualRate = float64(s.samples+s.lost) / el.Seconds()
 	h.LostSamples += s.lost
+	h.Skipped += s.skipped
 	// A full USB bus makes radios skip samples without any error. The only
 	// sign is that fewer arrive than the clock produces.
 	copy(r.recent[:], r.recent[1:])
@@ -301,7 +341,7 @@ func (r *Radio) publishStats(el time.Duration) {
 	}
 	h.Load = s.busy.Seconds() / el.Seconds()
 	r.mu.Unlock()
-	r.stats.samples, s.lost, s.clipped, s.energy, s.measured, s.busy = 0, 0, 0, 0, 0, 0
+	r.stats.samples, s.lost, s.skipped, s.clipped, s.energy, s.measured, s.busy = 0, 0, 0, 0, 0, 0, 0
 }
 
 func (r *Radio) setState(state string, err error) {
@@ -454,6 +494,11 @@ func (r *Radio) adopt(next Config) error {
 		}
 		r.taps.Lock()
 		r.center = next.Freq
+		for t := range r.raw {
+			if t.gap != nil {
+				t.gap(0, 0, "the radio was retuned")
+			}
+		}
 		r.taps.Unlock()
 	}
 	return nil

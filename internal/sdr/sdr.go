@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/yegors/co-atc/internal/usb"
 )
@@ -53,8 +54,9 @@ type Device interface {
 	SetBiasTee(on bool) error
 	// Stream delivers sample blocks until ctx ends or the device fails.
 	// fn owns nothing: the slice is reused after it returns. lost is the
-	// number of samples known to be missing immediately before the block.
-	Stream(ctx context.Context, fn func(iq []complex64, lost int)) error
+	// number of samples known to be missing immediately before the block, at
+	// is when the block arrived over USB.
+	Stream(ctx context.Context, fn func(iq []complex64, lost int, at time.Time)) error
 	Close() error
 }
 
@@ -114,10 +116,11 @@ func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 // pump moves raw USB buffers from the reader, which must never block, to a
 // worker that converts them. If the worker falls behind, whole buffers are
 // dropped and reported as lost samples instead of stalling the USB queue.
-func pump(ctx context.Context, h *usb.Handle, size, count, bytesPerSample int, convert func(raw []byte, lost int)) error {
+func pump(ctx context.Context, h *usb.Handle, size, count, bytesPerSample int, convert func(raw []byte, lost int, at time.Time)) error {
 	type buf struct {
 		data []byte
 		lost int
+		at   time.Time
 	}
 	const depth = 32
 	free := make(chan []byte, depth)
@@ -129,15 +132,16 @@ func pump(ctx context.Context, h *usb.Handle, size, count, bytesPerSample int, c
 	go func() {
 		defer close(done)
 		for b := range full {
-			convert(b.data, b.lost)
+			convert(b.data, b.lost, b.at)
 			free <- b.data[:size]
 		}
 	}()
 	lost := 0
 	err := h.ReadBulk(ctx, 0x81, size, count, func(raw []byte) {
+		at := time.Now()
 		select {
 		case b := <-free:
-			full <- buf{b[:copy(b, raw)], lost}
+			full <- buf{b[:copy(b, raw)], lost, at}
 			lost = 0
 		default:
 			lost += len(raw) / bytesPerSample

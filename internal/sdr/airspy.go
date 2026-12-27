@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/yegors/co-atc/internal/usb"
 )
@@ -152,7 +153,7 @@ func (d *airspy) SetBiasTee(on bool) error {
 	return err
 }
 
-func (d *airspy) Stream(ctx context.Context, fn func([]complex64, int)) error {
+func (d *airspy) Stream(ctx context.Context, fn func([]complex64, int, time.Time)) error {
 	if err := d.mode(0); err != nil {
 		return err
 	}
@@ -166,9 +167,9 @@ func (d *airspy) Stream(ctx context.Context, fn func([]complex64, int)) error {
 	samples := make([]float32, size/12*8)
 	conv := newRealToIQ()
 	// 8 real samples occupy 12 bytes and become 4 complex ones: 3 bytes each.
-	return pump(ctx, d.h, size, 12, 3, func(raw []byte, lost int) {
+	return pump(ctx, d.h, size, 12, 3, func(raw []byte, lost int, at time.Time) {
 		n := unpack12(samples, raw)
-		fn(conv.process(samples[:n]), lost)
+		fn(conv.process(samples[:n]), lost, at)
 	})
 }
 

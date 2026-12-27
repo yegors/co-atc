@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/yegors/co-atc/internal/usb"
 )
@@ -137,7 +138,7 @@ func (d *hackrf) SetBiasTee(on bool) error {
 	return d.out(hrfAntennaPwr, v, 0, nil)
 }
 
-func (d *hackrf) Stream(ctx context.Context, fn func([]complex64, int)) error {
+func (d *hackrf) Stream(ctx context.Context, fn func([]complex64, int, time.Time)) error {
 	if err := d.out(hrfSetMode, hrfModeReceive, 0, nil); err != nil {
 		return err
 	}
@@ -149,13 +150,13 @@ func (d *hackrf) Stream(ctx context.Context, fn func([]complex64, int)) error {
 	}
 	const size = 128 << 10
 	iq := make([]complex64, size/2)
-	return pump(ctx, d.h, size, 12, 2, func(raw []byte, lost int) {
+	return pump(ctx, d.h, size, 12, 2, func(raw []byte, lost int, at time.Time) {
 		out := iq[:len(raw)/2]
 		raw = raw[:len(out)*2]
 		for i := range out {
 			out[i] = complex(lut[raw[2*i]], lut[raw[2*i+1]])
 		}
-		fn(out, lost)
+		fn(out, lost, at)
 	})
 }
 

@@ -128,7 +128,7 @@ func capture(d sdr.Device, freq, rate, secs float64, report bool) ([]float64, er
 	var dc complex128
 	begin := time.Now()
 	var first, last time.Time
-	err := d.Stream(ctx, func(iq []complex64, l int) {
+	err := d.Stream(ctx, func(iq []complex64, l int, _ time.Time) {
 		if time.Since(begin) < 300*time.Millisecond { // let the tuner settle
 			return
 		}
