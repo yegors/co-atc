@@ -58,6 +58,30 @@ func TestArrange(t *testing.T) {
 	}
 }
 
+// One radio of 20 MS/s holds every voice and the data channels in use. If it is
+// too narrow for both, the voices win.
+func TestArrangeAlone(t *testing.T) {
+	var wants []Want
+	for _, f := range []float64{118.35, 121.9, 127.575, 133.4} {
+		wants = append(wants, Want{Freq: f * 1e6, Width: 8e3, Value: 10, Voice: true})
+	}
+	for i := range 14 {
+		w := Want{Freq: 136.65e6 + float64(i)*25e3, Width: 18e3, Value: .05}
+		if i == 0 || i == 6 || i == 13 {
+			w.Value = 1.8
+		}
+		wants = append(wants, w)
+	}
+	for reach, need := range map[float64]int{9.5e6: 18, 9.2e6: 4} {
+		c := arrange([]slot{{id: "a", center: 127.9e6, reach: reach, lo: 1e6, hi: 6e9}}, wants)[0].center
+		for _, w := range wants[:need] {
+			if math.Abs(w.Freq-c)+w.Width/2 > reach {
+				t.Errorf("reach %.1f: %.3f is lost at centre %.2f", reach/1e6, w.Freq/1e6, c/1e6)
+			}
+		}
+	}
+}
+
 func TestEars(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "x.db"))
 	if err != nil {

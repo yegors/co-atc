@@ -82,7 +82,9 @@ func (d *hackrf) Caps() Caps {
 			{Name: "vga", Min: 0, Max: 62, Step: 2, Default: 20, Unit: "dB"},
 			{Name: "amp", Min: 0, Max: 1, Step: 1, Default: 0},
 		},
-		Bits: 8, BiasTee: true, Usable: 0.93, AloneRate: 16.384e6,
+		// At 20 MS/s a signal 9.45 MHz off centre has 2 dB less SNR than in the
+		// middle; one 1.1 MHz further out folds back onto it only 5 dB weaker.
+		Bits: 8, BiasTee: true, Usable: 0.95, AloneRate: 16.384e6,
 	}
 }
 

@@ -87,7 +87,7 @@ func Open(dir string, log *slog.Logger) (*App, error) {
 			log.Error("station", "error", err)
 		}
 	}
-	a.data.on, a.data.seen = map[uint64]string{}, map[uint64]int{}
+	a.data.on, a.data.seen, a.data.used = map[uint64]string{}, map[uint64]int{}, map[uint64]int{}
 	a.restoreData()
 	a.connect()
 	return a, nil

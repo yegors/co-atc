@@ -59,8 +59,9 @@ type DataText struct {
 var dataChannels = []uint64{136650000, 136675000, 136700000, 136725000, 136750000, 136775000, 136800000, 136825000, 136850000, 136875000, 136900000, 136925000, 136950000, 136975000}
 
 const (
-	dataWidth = 18000
-	dataKept  = 1500
+	dataCommon = 136975000 // where aircraft everywhere make first contact
+	dataWidth  = 18000
+	dataKept   = 1500
 )
 
 type datalog struct {
@@ -69,18 +70,24 @@ type datalog struct {
 	join acars.Joiner
 	on   map[uint64]string // radio that covers a channel
 	seen map[uint64]int    // transmissions per channel
+	used map[uint64]int    // those with texts, also from before a restart
 }
 
-// wants tells the radios in the airband about the data channels. Together they
-// are worth a little more than a second antenna for the seven voices that a
-// 15 MHz window has to give up for them, and far less than any voice.
+// wants tells the radios in the airband about the data channels. The ones in
+// use are worth something, but all together less than one important voice. The
+// others are only taken along if that costs nothing.
 func (a *App) wants() []radio.Want {
 	if !a.Settings().Datalink.Enabled {
 		return nil
 	}
+	a.data.mu.Lock()
+	defer a.data.mu.Unlock()
 	out := make([]radio.Want, len(dataChannels))
 	for i, f := range dataChannels {
-		out[i] = radio.Want{Freq: float64(f), Width: dataWidth, Value: 1.8}
+		out[i] = radio.Want{Freq: float64(f), Width: dataWidth, Value: .05}
+		if f == dataCommon || a.data.used[f] >= 3 {
+			out[i].Value = 1.8
+		}
 	}
 	return out
 }
@@ -208,6 +215,9 @@ func (a *App) burst(b vdl2.Burst, freq uint64, id string, at time.Time) {
 	}
 	a.data.mu.Lock()
 	a.data.seen[freq]++
+	if len(t.Texts) > 0 {
+		a.data.used[freq]++
+	}
 	a.data.list = append(a.data.list, t)
 	if len(a.data.list) > dataKept+200 {
 		a.data.list = slices.Clone(a.data.list[200:])
@@ -238,6 +248,9 @@ func (a *App) restoreData() {
 	}
 	slices.Reverse(list)
 	a.data.list = list
+	for _, t := range list {
+		a.data.used[t.Freq]++
+	}
 }
 
 // DataLog returns recent transmissions, of one aircraft if hex is given. With
