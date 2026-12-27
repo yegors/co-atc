@@ -53,6 +53,7 @@ type Health struct {
 	LostSamples uint64    `json:"lost_samples"`    // dropped inside this computer
 	Missing     float64   `json:"missing"`         // fraction the radio never delivered, last 10 s
 	Skipped     uint64    `json:"skipped_samples"` // never delivered by the radio, found by timing
+	Overruns    int       `json:"overruns"`        // per second, counted by the radio: USB fetched its samples too late
 	Restarts    int       `json:"restarts"`
 	Level       float64   `json:"level"`    // dBFS
 	Clipping    float64   `json:"clipping"` // fraction of samples at full scale
@@ -70,12 +71,14 @@ type Radio struct {
 	caps                sdr.Caps
 	cfg                 Config
 	dev                 sdr.Device
-	cut, quiet, cutWait int // overload protection, see tameGain
+	overruns            uint32 // the radio's count when last asked
+	cut, quiet, cutWait int    // overload protection, see tameGain
 	health              Health
 	restart             context.CancelFunc // ends the current stream so settings apply
 	hold                Reservation
 	saved               *Config // what to return to when the reservation ends
 
+	list   []*bandTap // scratch of serve
 	taps   sync.Mutex // guards consumers; held while a block is processed
 	raw    map[*rawTap]struct{}
 	bands  map[*bandTap]struct{}
@@ -277,31 +280,61 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Tim
 	bank.Process(iq, func(x []complex64, seq int) {
 		r.viewer.add(x, r.center, r.rate)
 		r.at, done = done, done.Add(hop)
-		for t := range r.bands {
-			offset := t.freq - float64(r.center)
-			was := t.on
-			t.on = math.Abs(offset)+t.pass/2 < float64(r.rate)/2
-			if was && !t.on && t.gap != nil {
-				t.gap(0, 0, "the radio was tuned away")
-			}
-			if !t.on {
-				continue
-			}
-			if t.seen != r.rate {
-				sl, err := dsp.NewSlice(int(r.rate), t.rate, t.pass)
-				if err != nil {
-					t.on = false
-					continue
-				}
-				t.slice, t.seen = sl, r.rate
-			}
-			t.slice.SetOffset(offset)
-			if t.frame != nil && seq&3 == 0 {
-				t.frame(x, int(r.rate), offset)
-			}
-			t.fn(t.slice.Take(x, seq))
-		}
+		r.serve(x, seq)
 	})
+}
+
+// crowd is how many channels one goroutine serves. A radio may have a hundred,
+// too many for one core together with the transform.
+const crowd = 24
+
+// serve gives one transform to every channel. They do not depend on each other.
+func (r *Radio) serve(x []complex64, seq int) {
+	r.list = r.list[:0]
+	for t := range r.bands {
+		r.list = append(r.list, t)
+	}
+	var wait sync.WaitGroup
+	for len(r.list) > crowd {
+		part := r.list[len(r.list)-crowd:]
+		r.list = r.list[:len(r.list)-crowd]
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			for _, t := range part {
+				r.band(t, x, seq)
+			}
+		}()
+	}
+	for _, t := range r.list {
+		r.band(t, x, seq)
+	}
+	wait.Wait()
+}
+
+func (r *Radio) band(t *bandTap, x []complex64, seq int) {
+	offset := t.freq - float64(r.center)
+	was := t.on
+	t.on = math.Abs(offset)+t.pass/2 < float64(r.rate)/2
+	if was && !t.on && t.gap != nil {
+		t.gap(0, 0, "the radio was tuned away")
+	}
+	if !t.on {
+		return
+	}
+	if t.seen != r.rate {
+		sl, err := dsp.NewSlice(int(r.rate), t.rate, t.pass)
+		if err != nil {
+			t.on = false
+			return
+		}
+		t.slice, t.seen = sl, r.rate
+	}
+	t.slice.SetOffset(offset)
+	if t.frame != nil && seq&3 == 0 {
+		t.frame(x, int(r.rate), offset)
+	}
+	t.fn(t.slice.Take(x, seq))
 }
 
 // gap tells every consumer about missing samples. The caller holds r.taps.
@@ -344,8 +377,26 @@ func (r *Radio) publishStats(el time.Duration) {
 		h.Clipping = float64(s.clipped) / float64(s.measured)
 	}
 	h.Load = s.busy.Seconds() / el.Seconds()
+	dev := r.dev
 	r.mu.Unlock()
+	if d, ok := dev.(sdr.Overruns); ok {
+		go r.countOverruns(d, el) // a USB request may take a while
+	}
 	r.stats.samples, s.lost, s.skipped, s.clipped, s.energy, s.measured, s.busy = 0, 0, 0, 0, 0, 0, 0
+}
+
+func (r *Radio) countOverruns(d sdr.Overruns, el time.Duration) {
+	n, err := d.Overruns()
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n < r.overruns { // the radio started again
+		r.overruns = 0
+	}
+	r.health.Overruns = int(math.Round(float64(n-r.overruns) / el.Seconds()))
+	r.overruns = n
 }
 
 func (r *Radio) setState(state string, err error) {
@@ -428,7 +479,7 @@ func (r *Radio) apply(c Change) (Config, error) {
 	if c.Rate != nil {
 		next.Rate = *c.Rate
 	}
-	if c.Freq != nil || c.Rate != nil { // whoever tunes by hand wants it to stay there
+	if c.Freq != nil { // whoever tunes by hand wants it to stay there
 		next.Auto = false
 	}
 	if c.Auto != nil {

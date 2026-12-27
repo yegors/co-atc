@@ -147,6 +147,9 @@ func (l *Log) follow(ctx context.Context, rx *radio.Receiver) {
 
 func (l *Log) add(rx *radio.Receiver, at time.Time, pcm []int16, signal, offset float64) {
 	c := rx.Status()
+	if c.NoLog {
+		return
+	}
 	t := history.Transmission{ID: l.NextID(), At: at, Seconds: math.Round(float64(len(pcm))/dsp.AudioRate*10) / 10,
 		Receiver: c.ID, Name: c.Name, Group: c.Group, Freq: c.Freq, Signal: math.Round(signal), Offset: int(offset), Shape: shape(pcm), Audio: true}
 	want := c.Text && l.Wanted()

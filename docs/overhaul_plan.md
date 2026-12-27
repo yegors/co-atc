@@ -239,7 +239,14 @@ Learned on the way:
 
 **2026-12-27, later: better reception, decoded signals, new radio room**
 
-- **The HackRF was losing samples unnoticed.** Above about 16.4 MS/s its firmware drops exactly 16 or 32 samples, some 45 times a second at 17.28 MS/s. Each gap makes every signal jump in phase. At 16.384 MS/s and below there are none, and a false signal at 120 MHz went from 54 to 69 dB below the real one. The driver no longer offers higher rates. The clock correction is now 24.1 ppm, measured against the Airspy.
+- **The HackRF was losing samples unnoticed** above 16.4 MS/s, 16 or 32 at a time. First blamed on its firmware; the firmware's own overrun counter showed the cause to be USB: it shares bus 1 with the 1090 dongle. Measured on 2026-12-27:
+
+  | | 16.384 MS/s | 18 MS/s | 20 MS/s |
+  |---|---|---|---|
+  | With the 1090 dongle on the same bus | clean | loses samples | loses 11%, 2,100 overruns/s, a steady carrier 43 instead of 72 dB above its noise |
+  | HackRF alone | clean | clean | loses 0.4%, 350 overruns/s |
+
+  Both rates are offered, with a warning. The overrun counter is shown under Status. Clock correction is 24.1 ppm, measured against the Airspy.
 - **Voice:** AM detection locked to the carrier, both antennas added in phase, automatic squelch, noise reduction and levelling. Seen live: 19.6 and 22.5 dB on single antennas, 24.0 dB together.
 - **Airband lock** (was called autopilot) places radios where they are most useful together, learns per channel which one hears better, and turns the gain down on overload. Tuning by hand or a reservation overrides it.
 - **Decoded:** aircraft texts (VDL mode 2, 14 channels; 19 of the 20 transmissions in the test recording), FM station names and songs (RDS, six stations), bit-by-bit explanations of Mode S messages.
@@ -256,3 +263,12 @@ Learned on the way:
 - Fixed rows and heights: nothing moves when somebody starts or stops speaking.
 - Fixed: a finished transmission kept showing as live; the receiver's sound played on, unlisted, after leaving the page and while everything was muted; a playing VFO kept a locked radio off the airband; radios moved back and forth for small gains.
 - ACARS messages are read for their meaning (`internal/acars`), joined from blocks and kept for 7 days.
+
+**2026-12-27, night: Radios page redesigned, every channel around Toronto**
+
+- **Layout:** frequency bar on top, radios on the right, receiver in the middle and one view below. One radio is always selected; band buttons, windows, radio list, tabs and dial all follow it. Tried with five simulated radios.
+- **One set of controls:** on a saved channel the receiver edits and monitors that channel, elsewhere the VFO. The sound follows the dial.
+- **Jobs** replace the padlock: Airband, ADS-B, Free. If no free radio reaches a frequency, a dialog lists the radios and what each would give up.
+- **Channels:** 16 became 130, from published lists compared with a passive scan. New ones are `minor`: they do not move radios, are not transcribed, and ATIS is not logged.
+- **Processor:** channels of one radio are spread over several cores in groups of 24. With 117 channels the HackRF's thread went from 75% to 56% of a core.
+- **HackRF:** 18 and 20 MS/s are offered, see the USB measurements above. A new sample rate no longer takes a radio off the airband.

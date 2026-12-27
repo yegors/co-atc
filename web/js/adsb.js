@@ -135,7 +135,7 @@ function pulses(m, wv) {
 /* ---- controls ---- */
 
 function facts() {
-  if (!active || !state.status) return;
+  if (!state.status) return;
   const a = state.status.adsb;
   sync($('ms-facts'), a.radio ? [['msg/s', num(a.rate)], ['aircraft', String(state.status.positions)], ['nm max', String(Math.round(state.status.range_nm))], ['dBFS noise', String(a.noise)], ['repaired', `${Math.round(a.repaired * 100)}%`]] : [['', 'No radio is tuned to 1090 MHz']], f => f[0], () => el('li', {}, el('b'), el('span')), (n, f) => { text(n.children[0], f[1]); text(n.children[1], f[0]); });
 }

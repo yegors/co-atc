@@ -205,9 +205,10 @@ export class Scope {
       if (x < LEFT - 2 || x > w) continue;
       g.strokeStyle = g.fillStyle = m.open ? '#7df0ad' : m.color || 'rgba(140,170,168,.8)';
       g.globalAlpha = m.open ? 1 : .55; g.lineWidth = 1;
-      g.setLineDash(m.open ? [] : [2, 3]); g.beginPath(); g.moveTo(Math.round(x) + .5, 14); g.lineTo(Math.round(x) + .5, sh); g.stroke(); g.setLineDash([]);
-      const tw = m.name.length * 6.1 + 8, r = row.findIndex(v => x > v);
+      g.setLineDash(m.open ? [] : [2, 3]); g.beginPath(); g.moveTo(Math.round(x) + .5, m.name ? 14 : sh - 7); g.lineTo(Math.round(x) + .5, sh); g.stroke(); g.setLineDash([]);
       this.spots.push([x, m.freq]);
+      if (!m.name) { g.globalAlpha = 1; continue; }
+      const tw = m.name.length * 6.1 + 8, r = row.findIndex(v => x > v);
       if (r >= 0) {
         g.globalAlpha = 1;
         g.fillStyle = m.open ? '#4fe08a' : 'rgba(20,32,36,.92)'; g.fillRect(x, 2 + r * 15, tw, 13);

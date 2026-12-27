@@ -145,6 +145,9 @@ func (m *Manager) arrange() {
 		if w.Voice {
 			w.Ears, w.New = m.ears.at(s.Freq)
 		}
+		if s.Minor { // all of them together must not outweigh one important channel
+			w.Value, w.Voice = 0.1, false
+		}
 		if s.Temp { // someone is listening to it right now
 			if w.Freq < airband-1e6 || w.Freq > airband+20e6 {
 				continue // for that a radio has to be unlocked

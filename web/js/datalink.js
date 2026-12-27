@@ -8,7 +8,7 @@ import { running, covers, title } from './radios.js';
 
 const MONO = '"B612 Mono", ui-monospace, monospace';
 const kinds = { atc: 'ATC', position: 'Position', movement: 'Movement', weather: 'Weather', performance: 'Performance', maintenance: 'Maintenance', company: 'Company', private: 'Encoded', link: 'Link' };
-let bursts = [], rows = [], channels = [], enabled = true, active = false, find = '', only = store('dl-kinds') || [], frames = store('dl-frames') ?? false, chosen = null, older = false, wait = 0;
+let bursts = [], rows = [], channels = [], enabled = true, active = false, find = '', only = store('dl-kinds') || [], chosen = null, older = false, wait = 0;
 const heard = new Map(), flash = new Map();
 
 const plane = t => t.hex && (state.aircraft.get(t.hex) || state.aircraft.get(t.hex.toLowerCase()));
@@ -50,7 +50,7 @@ async function more() {
 const reached = c => state.radios.some(r => running(r) && covers(r, c.freq, 14000));
 
 function shown() {
-  return rows.filter(({ t }) => (frames || t.kind === 'text') && (!only.length || only.includes(kind(t))) && (!find || `${flight(t)} ${t.reg} ${t.flight} ${t.hex} ${t.label} ${words(t)} ${t.full || t.text}`.toLowerCase().includes(find)));
+  return rows.filter(({ t }) => (t.kind === 'text' || only.includes('link')) && (!only.length || only.includes(kind(t))) && (!find || `${flight(t)} ${t.reg} ${t.flight} ${t.hex} ${t.label} ${words(t)} ${t.full || t.text}`.toLowerCase().includes(find)));
 }
 function draw() {
   const list = shown().slice(0, 400), reach = channels.some(reached);
@@ -68,7 +68,7 @@ function draw() {
   $('dl-more').hidden = !older;
   for (const b of $('dl-kinds').children) b.setAttribute('aria-pressed', b.dataset.k ? only.includes(b.dataset.k) : !only.length);
   const texts = rows.filter(r => r.t.kind === 'text').length;
-  text($('dl-state'), !enabled ? 'Decoder off' : channels.length && !reach ? 'Not receiving: no radio covers 136.650 to 136.975 MHz' : `${texts} messages, ${bursts.length} transmissions`); $('dl-state').classList.toggle('held', !enabled || channels.length > 0 && !reach);
+  text($('dl-state'), !enabled ? 'Decoder off' : channels.length && !reach ? 'Not receiving' : `${texts} messages`); $('dl-state').classList.toggle('held', !enabled || channels.length > 0 && !reach);
   panel();
 }
 function pick(r) { chosen = r.k; draw(); $('insp').scrollTop = 0; }
@@ -133,10 +133,9 @@ export function start() {
   on('datalink', add);
   on('settings', s => { enabled = s.datalink?.enabled ?? true; $('dl-on').checked = enabled; if (active) draw(); });
   $('dl-on').onchange = e => api('PATCH', '/settings/datalink', { enabled: e.target.checked }).then(load);
-  $('dl-frames').checked = frames; $('dl-frames').onchange = e => { frames = e.target.checked; store('dl-frames', frames); draw(); };
   $('dl-find').oninput = e => { find = e.target.value.trim().toLowerCase(); clearTimeout(wait); wait = setTimeout(draw, 80); };
   $('dl-more').onclick = more;
-  $('dl-kinds').append(...[['', 'All'], ...Object.entries(kinds)].map(([k, t]) => el('button', { type: 'button', 'data-k': k, onclick: () => { only = !k ? [] : only.includes(k) ? only.filter(x => x !== k) : [...only, k]; if (k === 'link' && only.includes(k)) $('dl-frames').checked = frames = true; store('dl-kinds', only); draw(); } }, t)));
+  $('dl-kinds').append(...[['', 'All'], ...Object.entries(kinds)].map(([k, t]) => el('button', { type: 'button', 'data-k': k, onclick: () => { only = !k ? [] : only.includes(k) ? only.filter(x => x !== k) : [...only, k]; store('dl-kinds', only); draw(); } }, t)));
   on('radios', () => active && draw());
   requestAnimationFrame(frame);
 }

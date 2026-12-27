@@ -8,7 +8,8 @@ import { center } from './scope.js';
 export const said = new Map();
 let open = null, query = '';
 const unread = {}, units = () => {
-  const g = Map.groupBy(state.receivers.filter(r => !r.temp), r => r.group || 'Other');
+  // Main channels, and others while they are monitored. The Radios page has all.
+  const g = Map.groupBy(state.receivers.filter(r => !r.temp && (!r.minor || audio.listening.has(r.id))), r => r.group || 'Other');
   for (const l of g.values()) l.sort((a, b) => a.freq - b.freq);
   return [...g];
 };

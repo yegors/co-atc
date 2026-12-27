@@ -9,11 +9,11 @@ A self-contained station for watching and listening to the airspace around an ai
 - **Transcription (optional):** through OpenAI or any compatible local server. Only speech is sent. Aircraft named in the text are linked to the map.
 - **Assistant (optional):** ask about the traffic by text or voice.
 - **Scope:** target table with phase filters, arrival sequence with spacing, cockpit instruments for the selected aircraft, predicted path, conflict warnings, measuring, winds measured by aircraft, and replay of the last 7 days. FAA charts, satellite, rain radar and airspace as layers. Press `?` for the keys.
-- **Clear voices:** several radios that hear the same channel are added up in phase. Automatic squelch, noise reduction and levelling. Radios locked to the airband place themselves to cover the most channels; unlock one to take it anywhere it can tune.
+- **Clear voices:** several radios that hear the same channel are added up in phase. Automatic squelch, noise reduction and levelling. Radios with the job Airband place themselves to cover the most channels; set one to Free to take it anywhere it can tune.
 - **Airband console:** one row for each channel with signal, last call and a timeline of who spoke when, coloured by transmitter.
 - **Datalink:** VDL mode 2 and ACARS with their meaning: controller messages (CPDLC), positions, flight progress, engine and maintenance reports, crew messages. Raw text always beside it.
 - **ADS-B:** the raw 1090 MHz feed with decoded values, reception per aircraft, and any message opened down to its pulses and bits.
-- **Receiver:** a VFO from 1 MHz to 6 GHz, as far as the radios reach, on one continuous spectrum with band plan, waterfall, RDS and VOR radials.
+- **Radios page:** a frequency bar from 1.8 MHz to 6 GHz shows where every radio is. Pick a radio, and its spectrum, waterfall and controls fill the middle, with the matching view below: airband, datalink, ADS-B, or the signal itself with RDS and VOR radials. Every border can be dragged.
 
 ![Airband](docs/radios.png)
 ![Raw 1090 MHz messages](docs/message.png)
@@ -44,8 +44,8 @@ go build -o bin/co-atc ./cmd/co-atc
 ```
 
 1. **Setup:** enter the airport's ICAO code.
-2. **Radios:** turn on the radio with the 1090 MHz antenna and tune it to 1090 MHz with a 2.4 MHz span. Aircraft appear within seconds.
-3. **Radios:** lock the others to the airband (padlock) and add channels. They tune themselves.
+2. **Radios:** turn on the radio with the 1090 MHz antenna and give it the job ADS-B. Aircraft appear within seconds.
+3. **Radios:** give the others the job Airband and add channels. They tune themselves.
 
 The user running it needs access to the USB devices, normally through a udev rule. [deploy/co-atc.service](deploy/co-atc.service) is an example systemd unit.
 

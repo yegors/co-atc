@@ -22,6 +22,8 @@ type ReceiverConfig struct {
 	Radio   string   `json:"radio,omitempty"` // empty = any radio that covers it
 	Temp    bool     `json:"temp,omitempty"`  // not saved; removed when unused
 	Text    bool     `json:"text"`            // transcribe, if transcription is on
+	Minor   bool     `json:"minor,omitempty"` // heard when possible, but radios are not placed for it first
+	NoLog   bool     `json:"nolog,omitempty"` // for broadcasts that never pause: no log, no replay
 }
 
 // Audio is 20 ms of sound from one receiver: 320 samples, or 960 for

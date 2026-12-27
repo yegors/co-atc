@@ -42,7 +42,14 @@ type Caps struct {
 	BiasTee bool     `json:"bias_tee"`
 	// Usable is the fraction of the sample rate not lost to filter edges.
 	Usable float64 `json:"usable"`
+	// AloneRate is the highest rate that works while other devices use the
+	// same USB bus. Zero if it does not matter.
+	AloneRate uint32 `json:"alone_rate,omitempty"`
 }
+
+// Overruns is implemented by devices that count how often their buffer was
+// full because USB did not fetch it in time. The count starts with the stream.
+type Overruns interface{ Overruns() (uint32, error) }
 
 // Device is an open radio. Setters may be called while streaming.
 type Device interface {

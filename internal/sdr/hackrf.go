@@ -24,6 +24,7 @@ const (
 	hrfLNAGain    = 19
 	hrfVGAGain    = 20
 	hrfAntennaPwr = 23
+	hrfCounters   = 41
 
 	hrfModeOff     = 0
 	hrfModeReceive = 1
@@ -69,23 +70,34 @@ func (d *hackrf) Info() Info { return d.info }
 func (d *hackrf) Caps() Caps {
 	return Caps{
 		MinFreq: 1e6, MaxFreq: 6e9,
-		// Faster than this its processor is late now and then, and 16 or 32
-		// samples vanish without a sign: 45 times a second at 17.28 MS/s. Every
-		// time the phase of all signals jumps, which roughens voices and
-		// breaks data.
-		Rates: []uint32{2e6, 4e6, 5e6, 8e6, 10e6, 12e6, 12.5e6, 15e6, 16e6, 16.2e6, 16.384e6},
+		// Above AloneRate the 40 MB/s of a USB 2 bus become scarce. If another
+		// radio shares it, the HackRF's buffer runs over, thousands of times a
+		// second at 20 MS/s: 16 samples or more vanish each time, the phase of all
+		// signals jumps, and the noise around strong ones rises by up to 29 dB.
+		// Alone on the bus, 18 MS/s is clean and 20 loses 0.4%.
+		Rates: []uint32{2e6, 4e6, 5e6, 8e6, 10e6, 12e6, 12.5e6, 15e6, 16e6, 16.2e6, 16.384e6, 18e6, 20e6},
 		Gains: []Gain{
 			{Name: "lna", Min: 0, Max: 40, Step: 8, Default: 16, Unit: "dB"},
 			{Name: "vga", Min: 0, Max: 62, Step: 2, Default: 20, Unit: "dB"},
 			{Name: "amp", Min: 0, Max: 1, Step: 1, Default: 0},
 		},
-		Bits: 8, BiasTee: true, Usable: 0.93,
+		Bits: 8, BiasTee: true, Usable: 0.93, AloneRate: 16.384e6,
 	}
 }
 
 func (d *hackrf) out(req uint8, value, index uint16, data []byte) error {
 	_, err := d.h.Control(usb.VendorOut, req, value, index, data)
 	return err
+}
+
+// Overruns reads the firmware's own count of moments its buffer was full.
+func (d *hackrf) Overruns() (uint32, error) {
+	var b [40]byte
+	n, err := d.h.Control(usb.VendorIn, hrfCounters, 0, 0, b[:])
+	if err == nil && n < 20 {
+		err = fmt.Errorf("the firmware does not count")
+	}
+	return binary.LittleEndian.Uint32(b[16:]), err
 }
 
 func (d *hackrf) SetFreq(hz uint64) error {
