@@ -571,6 +571,11 @@ var (
 	wxr        = regexp.MustCompile(`^WXR\d*\s+([A-Z]{4})`)
 )
 
+var (
+	freePos  = regexp.MustCompile(`(?s)^\d{3}(N\d{5}W\d{6})(\d{3})\s+(\S.*)$`)
+	datedPos = regexp.MustCompile(`^\d{3}PR\d{2}(\d{6})(N\d{4}\.\dW\d{5}\.\d)`)
+)
+
 // company reads formats of single airlines, worked out from what their
 // aircraft were doing at the time.
 func (r Reader) company(m *Meaning, label, text string) bool {
@@ -647,6 +652,20 @@ func (r Reader) company(m *Meaning, label, text string) bool {
 		m.guess("Heading", v[9]+"°")
 		m.guess("Fuel on board", v[10]+" kg")
 		m.Summary = v[1] + " → " + v[2] + ", " + v[7] + " ft at " + clock(v[4])
+	case freePos.MatchString(text):
+		// A message typed by the crew, with the position the computer puts before it.
+		v := freePos.FindStringSubmatch(text)
+		m.Title = "Message from the crew"
+		if lat, lon, ok := place(v[1]); ok {
+			m.at(lat, lon)
+		}
+		m.guess("Level", level(v[2]))
+		m.Summary = strings.Join(strings.Fields(v[3]), " ")
+	case datedPos.MatchString(text):
+		v := datedPos.FindStringSubmatch(text)
+		pos(v[2])
+		m.add("At", clock(v[1]))
+		m.Summary = "Position report at " + clock(v[1])
 	case wxr.MatchString(text):
 		v := wxr.FindStringSubmatch(text)
 		m.Kind, m.Title = "weather", "Weather request"

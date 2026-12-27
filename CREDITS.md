@@ -9,6 +9,7 @@ All code here is our own. These projects were studied for how the hardware behav
 | [RTLSDR-Airband](https://github.com/rtl-airband/RTLSDR-Airband) | GPL-2.0 | many channels from one FFT; squelch behaviour |
 | [librtlsdr](https://gitea.osmocom.org/sdr/rtl-sdr) | GPL-2.0 | RTL2832U and R820T registers |
 | [dumpvdl2](https://github.com/szpajder/dumpvdl2), [vdlm2dec](https://github.com/TLeconte/vdlm2dec) | GPL-3.0, GPL-2.0 | how VDL mode 2 bursts look on the air; layers of the messages |
+| [libacars](https://github.com/szpajder/libacars) | MIT | which messages travel inside ACARS (ARINC 622, CPDLC, MIAM) and how they are framed |
 | [redsea](https://github.com/windytan/redsea) | MIT | handling of RDS block errors |
 | [libhackrf](https://github.com/greatscottgadgets/hackrf), [libairspy](https://github.com/airspy/airspyone_host) | BSD-style | device commands |
 

@@ -18,8 +18,9 @@ The web files are built into the binary, so UI changes need a build too. There i
 |---|---|
 | `internal/usb`, `internal/sdr` | Linux USB access; one driver per radio |
 | `internal/dsp` | FFT, channelizer, demodulators, squelch |
-| `internal/radio` | device manager, receivers, spectrum, raw IQ, recordings, sample clock, rtl_tcp; autopilot (`arrange`, `ears`), adding up antennas |
+| `internal/radio` | device manager, receivers, spectrum, raw IQ, recordings, sample clock, rtl_tcp; placing radios locked to the airband (`arrange`, `ears`), adding up antennas |
 | `internal/vdl2`, `internal/rds`, `internal/beacon` | aircraft texts; FM station text; VOR and ILS |
+| `internal/acars` | what ACARS texts mean: CPDLC, FMC, ACMS, faults, MIAM, airline formats |
 | `internal/modes`, `internal/adsb` | 1090 MHz demodulator and message decoding; connecting it to a radio; Beast output; 24 h message log |
 | `internal/traffic` | live picture of aircraft, position checks, track thinning, winds |
 | `internal/atc` | phases, runways, events, finding callsigns in speech |
@@ -30,7 +31,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 | `internal/weather`, `internal/cloud` | internet sources, all optional |
 | `internal/core` | connects everything; settings; assistant tools |
 | `internal/server` | HTTP and WebSocket API |
-| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` radio room with `ribbon`, `voices`, `positions`, `texts`, `explore` (+ `meaning`, `waterfall`), `speakers` colours, `tip` explanations of terms, `live` shared state, `geo` calculations |
+| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` page with `band` spectrum strip and the views `airband`, `datalink`, `adsb`, `receiver` (+ `meaning`, `waterfall`), `speakers` colours, `tip` explanations of terms, `live` shared state, `geo` calculations |
 
 ## Rules
 

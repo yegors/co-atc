@@ -22,6 +22,8 @@ func TestRead(t *testing.T) {
 		{"H1", "#M1BPOSN43395W079209,SIKBO,054314,330,MIVOK,055301,IPTOS,M58,24890,801,777/TS054314,2712266542", "position", "Over SIKBO at 05:43:14Z FL330, next MIVOK at 05:53:01Z", map[string]string{"Wind": "248°/90 kt", "Outside air": "-58 °C"}},
 		{"H1", "#DFBPOSJA16KZ175 KJFKPANC271226053251\n  660ER 606NCAA0315\nWN44 47W 7942905325138000-53254 85178000 533", "position", "KJFK → PANC, 38000 ft at 05:32:51Z", map[string]string{}},
 		{"SA", "0LH0532332S", "link", "HF link lost at 05:32:33Z", map[string]string{"Available": "VDL mode 2, Satcom"}},
+		{"80", "002N44058W078176250          HI EMILY, CAN YOU MAKE\nSURE WE HAVE A WORKING\nGPU", "company", "HI EMILY, CAN YOU MAKE SURE WE HAVE A WORKING GPU", map[string]string{"Position": "N44°05.8′ W078°17.6′"}},
+		{"83", "001PR27063359N4347.2W07929.60301580003", "position", "Position report at 06:33:59Z", map[string]string{"Position": "N43°47.2′ W079°29.6′"}},
 		{"4T", "EAA RV1649/26/27 YYZ 0549Z", "movement", "ETA YYZ 05:49Z", map[string]string{"Flight": "RV1649"}},
 		{"H1", "#DFBA320,001552,1,1,TB000000/REP002,01,01,1/CCC-GFCH,DEC27,044302,KRSW,CYYZ,1667/C0SC055048550007/C106,55701,5000,42,0010,0,0100,42,X/CEN224,36982,259,799,5296,258,C32055/CNN234,37004,259,799,5296,258/EC697465,", "performance", "Cruise performance report, KRSW → CYYZ, 36982 ft, Mach .799, 53.0 t", map[string]string{"Report": "002"}},
 		{"H1", "#T1B-\nMSG 3100802 A 0512 27DEC26 ES H\nOC 0512 27DEC26 : - -\nMSG 3113830 A 0512 27DEC26 ES H\nOC 0512 27DEC26 : - -\nMSG 3457901 A 0512 27DEC26 ES H\nOC 0512 27DEC26 : - -\nMSG 3457902 A 0512 27DEC26 ES H\nOC", "maintenance", "4 maintenance messages: Instruments and recording, Navigation", map[string]string{}},

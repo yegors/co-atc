@@ -1,15 +1,15 @@
-// Exploring the spectrum with a dial. Every radio has its own dial and view.
-// Tuning past the edge of a window borrows a radio for as long as this page
-// is open; then it goes back to work by itself.
+// The receiver: a VFO on any radio, with spectrum, waterfall and every control.
+// A radio locked to the airband has to be unlocked before it can be tuned
+// elsewhere, and stays where it is put until it is locked again.
 import { $, el, icon, text, api, mhz, toast, store, num } from './util.js';
 import { state, on } from './live.js';
 import { audio } from './audio.js';
 import { Scope, Channel, sound, palettes, bands, bandAt } from './waterfall.js';
 import { distance } from './geo.js';
-import { clarity } from './tip.js';
+import { readability } from './tip.js';
 import * as meaning from './meaning.js';
-import { placeAt } from './ribbon.js';
-import { ask, change, edit, me, modes, khz, title, saved, running, covers, stateWord } from './radios.js';
+import * as band from './band.js';
+import { ask, change, edit, modes, khz, title, saved, running, covers, stateWord } from './radios.js';
 
 const steps = [10, 100, 1000, 5000, 25000 / 3, 10000, 12500, 25000, 50000, 100000, 200000, 1000000];
 // What is usual at a frequency.
@@ -50,7 +50,6 @@ function set(change, id = selected) {
   Object.assign(d, change);
   if (change.mode && change.width === undefined) d.width = 0;
   d.freq = Math.round(d.freq); d.step = Math.round(d.step);
-  const p = placeAt(d.freq); if (p && id === selected) { been[p.key] = d.freq; store('been', been); }
   if (id === selected) { drawDial(); scope.dirty = true; retune(); }
   clearTimeout(timers[id]);
   timers[id] = setTimeout(() => patch(id, { vfo: { freq: d.freq, mode: d.mode, width: d.width, squelch: d.squelch, step: d.step } }).catch(() => {}), 600);
@@ -61,14 +60,15 @@ const busy = {};
 async function push(id) {
   if (busy[id]) { busy[id] = 2; return; }
   busy[id] = 1;
-  const d = dial(id), body = { name: 'Dial', group: '', freq: d.freq, mode: d.mode, width: d.width, squelch: d.squelch, radio: id, temp: true };
+  const d = dial(id), body = { name: 'VFO', group: '', freq: d.freq, mode: d.mode, width: d.width, squelch: d.squelch, radio: id, temp: true };
   try {
     let rx;
     if (own[id] && state.receivers.some(r => r.id === own[id])) rx = await api('PUT', `/receivers/${own[id]}`, body);
-    else { rx = await api('POST', '/receivers', body); own[id] = rx.id; if (!state.receivers.some(r => r.id === rx.id)) state.receivers.push(rx); audio.set(rx.id, true); }
+    else { rx = await api('POST', '/receivers', body); own[id] = rx.id; audio.temp.add(rx.id); if (!state.receivers.some(r => r.id === rx.id)) state.receivers.push(rx); audio.set(rx.id, true); }
   } catch { /* already reported */ }
   const again = busy[id] === 2;
   busy[id] = 0;
+  if (!open && own[id]) audio.set(own[id], false); // the page was left meanwhile
   if (again) push(id);
   drawDial();
 }
@@ -76,82 +76,61 @@ function listen(id = selected, want = !playing(id)) {
   const r = state.radios.find(o => o.id === id);
   if (!want) { if (own[id]) audio.set(own[id], false); drawDial(); return; }
   audio.start();
+  if (!r) return;
   if (!running(r)) { toast(`${title(r)} is not running`); return; }
   if (own[id] && state.receivers.some(o => o.id === own[id])) audio.set(own[id], true);
   push(id);
 }
 
-/* ---- borrowing a radio ---- */
+/* ---- moving a radio ---- */
 
-const lent = new Set(); // radios this page has borrowed
-// borrow takes a radio off its work and points it elsewhere. The reservation
-// runs out by itself soon after the page is gone.
-async function borrow(r, freq) {
-  const h = r.reservation;
-  if (h && h.who !== me) { toast(`${title(r)} is lent to ${h.who} until ${new Date(h.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 'info'); return false; }
-  if (!lent.has(r.id)) {
-    const adsb = state.status?.adsb.radio === r.id, only = saved().filter(x => x.source === r.id && !state.radios.some(o => o !== r && running(o) && covers(o, x.freq, 8000)));
-    if ((adsb || only.length) && !await ask(`Borrow ${title(r)}?`, adsb ? 'The map gets no aircraft positions while you explore with it.' : `It is the only radio that hears ${only.length === 1 ? only[0].name : only.length + ' of your channels'} now. The others take over what they can. Everything returns when you leave this page.`, 'Borrow it')) return false;
+const adsb = r => state.status?.adsb.radio === r.id;
+// move points a radio elsewhere, after unlocking it if necessary.
+async function move(r, freq, why) {
+  if (r.reservation) { toast(`${title(r)} is reserved by ${r.reservation.who}`, 'info'); return false; }
+  if (r.auto) {
+    const rest = state.radios.filter(o => o !== r && running(o) && o.auto).map(title);
+    if (!await ask(`Unlock ${title(r)}?`, `${why || 'It is locked to the airband.'} Unlocked, it stays wherever you tune it until you lock it again. ${rest.length ? `${rest.join(' and ')} ${rest.length > 1 ? 'keep' : 'keeps'} covering the airband.` : 'No other radio is locked to the airband.'}`, 'Unlock and tune')) return false;
   }
-  try {
-    await api('POST', `/radios/${r.id}/reservation`, { who: me, minutes: 2 });
-    Object.assign(r, await api('PATCH', `/radios/${r.id}`, { freq, auto: true, who: me }));
-    if (!lent.has(r.id)) toast(`${title(r)} is yours. It goes back to work when you leave`, 'good');
-    lent.add(r.id);
-  } catch { return false; }
-  return true;
+  return change(r, { freq, auto: false }, r.auto);
 }
-export function giveBack() {
-  for (const id of lent) { lent.delete(id); fetch(`/api/radios/${id}/reservation?who=${encodeURIComponent(me)}`, { method: 'DELETE', keepalive: true }).catch(() => {}); if (own[id]) audio.set(own[id], false); }
-  if (active) drawAll();
-}
-setInterval(() => { for (const id of lent) fetch(`/api/radios/${id}/reservation`, { method: 'POST', body: JSON.stringify({ who: me, minutes: 2 }) }).catch(() => {}); }, 60000);
 
-// go tunes to a frequency. A radio that has it in its window anyway is best;
-// otherwise the one that is missed least is borrowed.
+// go tunes to a frequency. A radio that has it in its window is best, then one
+// that is unlocked, then one that can be unlocked. ADS-B is left alone.
 const beside = (r, hz) => Math.max(r.caps.min_freq, Math.round((hz - Math.min(r.rate / 8, 300e3)) / 1e5) * 1e5); // off centre, where the radio's own hum is not in the way
-async function go(hz, extra = {}, at) {
+let going = false;
+async function go(hz, extra = {}) {
   const old = dial();
-  if (!(hz > 0)) return false;
+  if (!(hz > 0) || going) return false;
   const c = { freq: hz, ...(!old || bandAt(hz) !== bandAt(old.freq) ? { width: 0, ...usual(hz) } : {}), ...extra }, w = c.width || modes[c.mode || old.mode].width;
-  const able = state.radios.filter(r => running(r) && reaches(r, hz)), adsb = r => state.status?.adsb.radio === r.id;
+  const able = state.radios.filter(r => running(r) && reaches(r, hz));
   let r = [current(), ...able].find(o => o && running(o) && covers(o, hz, w));
   if (!r) {
-    const free = able.filter(o => !o.reservation || o.reservation.who === me);
-    r = [...free].sort((a, b) => adsb(a) - adsb(b) || lent.has(b.id) - lent.has(a.id) || a.rate - b.rate)[0];
-    if (!r) { toast(able.length ? 'Every radio that reaches this is lent out' : 'No running radio reaches that frequency', 'info'); return false; }
-    if (!await borrow(r, at || beside(r, hz))) return false;
+    r = able.filter(o => !o.reservation && !adsb(o)).sort((a, b) => a.auto - b.auto || (b.id === selected) - (a.id === selected) || a.rate - b.rate)[0];
+    if (!r) { toast(able.some(o => o.reservation) ? 'Every radio that reaches this is reserved' : able.length ? 'Only the ADS-B radio reaches this frequency' : 'No running radio reaches this frequency', 'info'); return false; }
+    going = true;
+    try { if (!await move(r, beside(r, hz), `No unlocked radio can receive ${mhz(hz)} MHz.`)) return false; } finally { going = false; }
   }
   const heard = playing(selected);
   if (r.id !== selected) { if (heard) audio.set(own[selected], false); select(r.id); }
-  set(c); scope.show(hz);
+  set(c); scope.show(hz); band.reveal(hz);
   if (heard && !playing(r.id)) listen(r.id, true);
   return true;
 }
-// tuneTo is for links elsewhere.
+// tuneTo is for links elsewhere: true if a radio is there now.
 export async function tuneTo(hz) {
-  audio.start();
-  if (await go(hz, usual(hz))) listen(selected, true);
+  const r = saved().find(x => x.freq === hz);
+  if (!await go(hz, { width: 0, ...usual(hz), ...known(hz) })) return false;
+  if (r) set({ squelch: r.squelch });
+  return true;
 }
-// visit goes to a part of the spectrum, to where one was last or to the
-// strongest signal there.
-const been = store('been') || {};
-export async function visit(p) {
-  const d = dial();
-  if (d && d.freq >= p.lo && d.freq <= p.hi && current() && covers(current(), d.freq)) return;
-  if (been[p.key]) { await go(been[p.key]); return; }
-  const h = state.area?.home, vor = (state.area?.navaids || []).filter(n => n.khz >= 108000 && n.khz < 118000 && /VOR/.test(n.type) && !(n.outages || []).some(o => o.active)).sort((a, b) => distance(h.lat, h.lon, a.lat, a.lon) - distance(h.lat, h.lon, b.lat, b.lon))[0];
-  const first = { fm: 98.1e6, beacon: vor ? vor.khz * 1000 : 113e6, marine: 162.4e6, military: 243e6 }[p.key] || (p.lo + p.hi) / 2;
-  if (await go(first, {}, p.key === 'fm' ? 98e6 - 5e4 : undefined) && p.key !== 'beacon') setTimeout(() => strongest(p), 1500);
-}
-function strongest(p) {
-  const f = scope.frame, s = scope.smooth;
-  if (!f || !s || !active) return;
-  const bin = (f.hi - f.lo) / s.length, r = current(), wide = p.key === 'fm' ? Math.round(6e4 / bin) : 0;
-  let best = 0, at = 0;
-  for (let i = wide; i < s.length - wide; i++) { const hz = f.lo + (i + .5) * bin; if (hz < (p.key === 'marine' ? 162.39e6 : p.lo) || hz > p.hi || !covers(r, hz, 2e5) || Math.abs(hz - r.freq) < 3 * bin) continue; let m = 0; for (let k = i - wide; k <= i + wide; k++) m += s[k]; m /= 2 * wide + 1; if (m > best) { best = m; at = hz; } }
-  if (at) set({ freq: snap(at) });
-}
+export const vfo = () => active && dial()?.freq;
+export const radio = () => active && selected;
+export const playingId = () => Object.values(own).find(id => audio.listening.has(id));
+export const sounding = () => { const id = Object.keys(own).find(k => playing(k)), d = id && dial(id); return d ? { id: own[id], freq: d.freq, mode: modes[d.mode].name } : null; };
+// silence ends the VFO's sound. Nothing may keep playing on a closed page.
+let open = false;
+export function room(v) { open = v; if (!v) for (const id of Object.values(own)) if (audio.listening.has(id)) audio.set(id, false); }
 
 function snap(hz) {
   const near = saved().map(r => r.freq).concat(places().map(p => p[0])).filter(f => Math.abs(scope.x(f) - scope.x(hz)) < 7).sort((a, b) => Math.abs(a - hz) - Math.abs(b - hz))[0];
@@ -221,7 +200,7 @@ function drawDial() {
   const s = String(d.freq).padStart(10, '0');
   let lead = true;
   $('digits').querySelectorAll('.digit').forEach((n, i) => { if (s[i] !== '0' || i > 2) lead = false; text(n, s[i]); n.classList.toggle('lead', lead); n.classList.toggle('first', i === 0); });
-  text($('dial-band'), bandAt(d.freq) || 'No band listed');
+  text($('dial-band'), bandAt(d.freq) || 'Unallocated');
   const known = saved().find(x => Math.abs(x.freq - d.freq) < 1000) || null, place = known ? null : places().find(p => Math.abs(p[0] - d.freq) < 1000);
   text($('dial-name'), known ? `${known.name}${known.group && known.group !== known.name ? ', ' + known.group : ''}` : place ? place[1] : '');
   for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.k === d.mode);
@@ -231,13 +210,13 @@ function drawDial() {
   $('step').value = Math.round(d.step);
   if (document.activeElement !== $('squelch')) $('squelch').value = d.squelch;
   $('squelch').disabled = d.mode === 'wfm';
-  text($('squelch-text'), d.mode === 'wfm' ? 'not used' : d.squelch < 0 ? 'automatic' : d.squelch ? `+${d.squelch} dB` : 'open');
+  text($('squelch-text'), d.mode === 'wfm' ? 'n/a' : d.squelch < 0 ? 'auto' : d.squelch ? `+${d.squelch} dB` : 'open');
   const live = playing(selected), l = $('listen');
   if (l.on !== live) { l.on = live; l.firstChild.replaceWith(icon(live ? 'sound' : 'mute')); }
-  l.classList.toggle('on', live); l.setAttribute('aria-pressed', live); text(l.lastChild, live ? 'Listening' : 'Listen'); l.disabled = !running(r);
+  l.classList.toggle('on', live); l.setAttribute('aria-pressed', live); text(l.lastChild, live ? 'Monitoring' : 'Monitor'); l.disabled = !running(r);
   $('tape').disabled = !live && !audio.taping;
   $('tape').classList.toggle('taping', !!audio.taping); text($('tape').lastChild, audio.taping ? `Stop ${Math.floor((Date.now() - audio.taping.since) / 1000)} s` : 'Record');
-  text($('scope-notice'), running(r) ? '' : { off: 'This radio is off.', missing: 'This radio is not connected.', starting: 'Starting…', error: r.health.error }[r.health.state] || '');
+  text($('scope-notice'), running(r) ? covers(r, d.freq) ? '' : `${mhz(d.freq)} MHz is outside this radio's window. Click the spectrum to tune within it.` : { off: 'This radio is off.', missing: 'This radio is not connected.', starting: 'Starting…', error: r.health.error }[r.health.state] || '');
   meaning.show(active ? { hz: d.freq, mode: d.mode, known, covered: running(r) && covers(r, d.freq) } : null);
 }
 function tape() { const d = dial(); audio.tape(own[selected], `${title(current())} ${mhz(d.freq)} ${new Date().toISOString().slice(0, 19).replace(/:/g, '')}Z`); drawDial(); }
@@ -250,7 +229,7 @@ function retune() {
 
 /* ---- where to go ---- */
 
-function places() { // [frequency, name, kind]
+export function places() { // [frequency, name, kind]
   if (places.of === state.area && places.list) return places.list;
   const h = state.area?.home, out = [];
   places.of = state.area;
@@ -258,7 +237,7 @@ function places() { // [frequency, name, kind]
     for (const f of h.frequencies || []) out.push([Math.round(f.mhz * 1e6), `${h.iata || h.ident} ${f.type}${f.name && f.name !== f.type ? ' ' + f.name : ''}`, 'Airport']);
     for (const n of [...state.area.navaids || []].filter(n => n.khz >= 100000).sort((a, b) => distance(h.lat, h.lon, a.lat, a.lon) - distance(h.lat, h.lon, b.lat, b.lon)).slice(0, 10)) out.push([n.khz * 1000, `${n.ident} ${n.name} ${n.type}`, 'Navaids nearby']);
   }
-  out.push([121.5e6, 'Emergency', 'Everywhere'], [123.45e6, 'Pilots air to air', 'Everywhere'], [162.4e6, 'Weather radio', 'Everywhere'], [162.475e6, 'Weather radio', 'Everywhere'], [162.55e6, 'Weather radio', 'Everywhere'], [156.8e6, 'Marine channel 16', 'Everywhere'], [131.55e6, 'ACARS', 'Everywhere'], [136.975e6, 'VDL mode 2', 'Everywhere'], [1090e6, 'ADS-B', 'Everywhere'], [8.891e6, 'HF North Atlantic', 'Everywhere']);
+  out.push([121.5e6, 'Emergency', 'Everywhere'], [123.45e6, 'Air to air', 'Everywhere'], [162.4e6, 'Weather radio', 'Everywhere'], [162.475e6, 'Weather radio', 'Everywhere'], [162.55e6, 'Weather radio', 'Everywhere'], [156.8e6, 'Marine channel 16', 'Everywhere'], [131.55e6, 'ACARS', 'Everywhere'], [136.975e6, 'VDL mode 2', 'Everywhere'], [1090e6, 'ADS-B', 'Everywhere'], [8.891e6, 'HF North Atlantic', 'Everywhere']);
   return places.list = out;
 }
 function toggleGoto(open = $('goto-pop').hidden) {
@@ -267,7 +246,7 @@ function toggleGoto(open = $('goto-pop').hidden) {
   if (!open) return;
   const list = el('div'), find = el('input', { type: 'search', placeholder: 'Name or frequency', ariaLabel: 'Find a frequency' });
   const r = current(), fill = () => {
-    const q = find.value.trim().toLowerCase(), all = [...saved().map(x => [x.freq, x.name, 'Your channels', x.mode]), ...places(), ...bands.map(b => [Math.round((b[0] + b[1]) / 2 * 1e6), b[2], 'Bands'])].filter(p => reaches(r, p[0]) && (!q || `${p[1]} ${mhz(p[0])}`.toLowerCase().includes(q)));
+    const q = find.value.trim().toLowerCase(), all = [...saved().map(x => [x.freq, x.name, 'Saved channels', x.mode]), ...places(), ...bands.map(b => [Math.round((b[0] + b[1]) / 2 * 1e6), b[2], 'Bands'])].filter(p => reaches(r, p[0]) && (!q || `${p[1]} ${mhz(p[0])}`.toLowerCase().includes(q)));
     const kids = [];
     for (const [g, items] of Map.groupBy(all, p => p[2])) kids.push(el('h3', {}, g), ...items.map(p => el('button', { type: 'button', class: covers(r, p[0], 8000) ? 'near' : '', onclick: () => { toggleGoto(false); go(p[0], p[3] ? { mode: p[3] } : usual(p[0])); } }, el('b', {}, mhz(p[0])), el('span', {}, p[1]))));
     list.replaceChildren(...(kids.length ? kids : [el('p', { class: 'note' }, 'Nothing matches.')]));
@@ -275,7 +254,7 @@ function toggleGoto(open = $('goto-pop').hidden) {
   find.oninput = fill;
   find.onkeydown = e => { if (e.key === 'Enter') list.querySelector('button')?.click(); if (e.key === 'Escape') { e.stopPropagation(); toggleGoto(false); } };
   fill();
-  box.replaceChildren(find, list, el('p', { class: 'note' }, 'Bright ones are in reach now. Others move the radio.'));
+  box.replaceChildren(find, list, el('p', { class: 'note' }, 'Bright: inside a window now. Others retune a radio.'));
   find.focus();
 }
 
@@ -308,7 +287,7 @@ function pointing() {
       const [a, b] = act.range, dx = (x - act.x) / scope.plot * (b - a), [lo, hi] = scope.window;
       act.over = a - dx < lo ? a - dx - lo : b - dx > hi ? b - dx - hi : 0;
       if (scope.view) scope.setView(a - dx, b - dx);
-      text($('scope-hint'), Math.abs(act.over) > scope.frame.rate * .02 ? `Let go to move the radio to ${mhz(moveTo(act.over), 1)} MHz` : '');
+      text($('scope-hint'), Math.abs(act.over) > scope.frame.rate * .02 ? `Release to tune the radio to ${mhz(moveTo(act.over), 1)} MHz` : '');
     }
     c.style.cursor = act.kind === 'plot' ? 'grabbing' : cursors[act.kind];
   };
@@ -319,7 +298,7 @@ function pointing() {
     act = null; scope.drag = false;
     text($('scope-hint'), '');
     if (!a.moved && (a.kind === 'plot' || a.kind === 'low' || a.kind === 'high')) go(snap(scope.hz(x)), known(snap(scope.hz(x))));
-    else if (a.moved && Math.abs(a.over || 0) > scope.frame.rate * .02) borrow(current(), moveTo(a.over)).then(drawAll);
+    else if (a.moved && Math.abs(a.over || 0) > scope.frame.rate * .02) move(current(), moveTo(a.over)).then(drawAll);
   };
   c.onpointercancel = () => { act = null; scope.drag = false; text($('scope-hint'), ''); };
   c.onpointerleave = () => { scope.pointer = null; scope.dirty = true; };
@@ -342,14 +321,14 @@ const known = hz => { const r = saved().find(x => x.freq === hz); return r ? { m
 function buildDisplay() {
   const zoomTo = span => scope.show(dial().freq, span);
   $('display-tools').append(
-    el('div', { class: 'seg', role: 'group', ariaLabel: 'Zoom' }, el('button', { type: 'button', title: 'Zoom out (−)', onclick: () => scope.zoom(2) }, icon('minus')), el('button', { type: 'button', title: 'Zoom in (+)', onclick: () => scope.zoom(.5) }, icon('plus')), el('button', { type: 'button', onclick: () => scope.setView(0, 1e12) }, 'All'), el('button', { type: 'button', title: 'Zoom to the dial', onclick: () => zoomTo(1e6) }, '1 MHz'), el('button', { type: 'button', title: 'Zoom to the channel', onclick: () => zoomTo(dial().mode === 'wfm' ? 5e5 : 1e5) }, 'Channel')),
+    el('div', { class: 'seg', role: 'group', ariaLabel: 'Zoom' }, el('button', { type: 'button', title: 'Zoom out (−)', onclick: () => scope.zoom(2) }, icon('minus')), el('button', { type: 'button', title: 'Zoom in (+)', onclick: () => scope.zoom(.5) }, icon('plus')), el('button', { type: 'button', onclick: () => scope.setView(0, 1e12) }, 'Full'), el('button', { type: 'button', title: '1 MHz around the VFO', onclick: () => zoomTo(1e6) }, '1 MHz'), el('button', { type: 'button', title: 'Zoom to the channel filter', onclick: () => zoomTo(dial().mode === 'wfm' ? 5e5 : 1e5) }, 'Channel')),
     el('label', {}, el('input', { type: 'checkbox', id: 'd-auto', onchange: e => setLook({ auto: e.target.checked, bottom: Math.round(scope.levels[0]) }) }), 'Auto level'),
     el('label', {}, 'Range', el('input', { type: 'range', id: 'd-span', min: 20, max: 120, step: 5, oninput: e => setLook({ span: +e.target.value }) })),
-    el('label', {}, 'Smooth', el('input', { type: 'range', id: 'd-average', min: 1, max: 15, step: 1, oninput: e => setLook({ average: +e.target.value }) })),
-    el('label', {}, el('input', { type: 'checkbox', id: 'd-peak', onchange: e => setLook({ peak: e.target.checked }) }), 'Peaks'),
+    el('label', {}, 'Averaging', el('input', { type: 'range', id: 'd-average', min: 1, max: 15, step: 1, oninput: e => setLook({ average: +e.target.value }) })),
+    el('label', {}, el('input', { type: 'checkbox', id: 'd-peak', onchange: e => setLook({ peak: e.target.checked }) }), 'Peak hold'),
     el('label', {}, 'Speed', el('select', { id: 'd-slow', onchange: e => setLook({ slow: +e.target.value }) }, ...[[1, 'Fast'], [3, 'Medium'], [10, 'Slow'], [40, 'Very slow']].map(([v, t]) => el('option', { value: v }, t)))),
     el('label', {}, 'Colours', el('select', { id: 'd-palette', onchange: e => { setLook({ palette: e.target.value }); scope.setPalette(); } }, ...Object.keys(palettes).map(k => el('option', { value: k }, k[0].toUpperCase() + k.slice(1))))),
-    el('label', {}, 'Raw samples', el('select', { id: 'd-iq', onchange: e => { recordIQ(e.target.value); e.target.value = ''; } }, ...[['', 'Record…'], ['channel', 'Channel, 60 s'], ['wide', 'Whole window, 5 s']].map(([v, t]) => el('option', { value: v }, t)))));
+    el('label', {}, 'Record IQ', el('select', { id: 'd-iq', onchange: e => { recordIQ(e.target.value); e.target.value = ''; } }, ...[['', 'Record…'], ['channel', 'Channel, 60 s'], ['wide', 'Full bandwidth, 5 s']].map(([v, t]) => el('option', { value: v }, t)))));
 }
 function recordIQ(what) {
   const r = current(), d = dial();
@@ -374,10 +353,10 @@ function meters() {
   if (snr >= held || t - heldAt > 1500) { held = snr; heldAt = t; }
   const c = v => `${Math.min(100, v / 60 * 100)}%`;
   $('s-bar').style.width = c(snr); $('s-peak').style.left = c(held); $('s-squelch').style.left = c(d.squelch); $('s-squelch').hidden = !(d.squelch > 0) || d.mode === 'wfm';
-  text($('s-text'), l ? `${snr.toFixed(0)} dB` : '–'); text($('s-word'), l ? snr < 2 ? 'Nothing here' : clarity(snr) : ''); text($('s-level'), l ? `${l.signal.toFixed(0)} dBFS` : '');
+  text($('s-text'), l ? `${snr.toFixed(0)} dB` : '–'); text($('s-word'), l ? `R${readability(snr)}` : ''); text($('s-level'), l ? `${l.signal.toFixed(0)} dBFS` : '');
   const rx = state.receivers.find(r => r.id === own[selected]);
-  $('smeter').classList.toggle('open', !!rx?.open && playing(selected)); text($('s-lamp'), playing(selected) ? rx?.open ? 'Sound' : 'Quiet' : 'Off');
-  text($('s-offset'), rx?.open && d.mode === 'am' && Math.abs(rx.offset) > 20 ? `carrier ${rx.offset > 0 ? '+' : '−'}${num(Math.abs(rx.offset))} Hz` : '');
+  $('smeter').classList.toggle('open', !!rx?.open && playing(selected)); text($('s-lamp'), playing(selected) ? rx?.open ? 'OPEN' : 'SQL' : 'MUTED');
+  text($('s-offset'), rx?.open && d.mode === 'am' && Math.abs(rx.offset) > 20 ? `${rx.offset > 0 ? '+' : '−'}${num(Math.abs(rx.offset))} Hz` : '');
   const id = playing(selected) ? own[selected] : 0;
   if (audio.ctx && id !== tapped) {
     if (!analyser) { analyser = audio.ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = .7; }
@@ -395,28 +374,32 @@ function drawTabs() {
   const list = state.radios.filter(r => running(r) || r.id === selected), box = $('through'), key = list.map(r => r.id + title(r)).join();
   if (box.key !== key) { box.key = key; box.replaceChildren(...list.map(r => el('button', { type: 'button', 'data-id': r.id, onclick: () => select(r.id) }, title(r)))); }
   for (const b of box.children) b.setAttribute('aria-pressed', b.dataset.id === selected);
-  const mine = lent.size > 0;
-  $('give-back').hidden = !mine;
 }
 
 export function show(on) {
   active = on;
   if (!scope) return;
-  if (!on) { scope.close(); channel.stop(); meaning.show(null); giveBack(); return; }
+  if (!on) { scope.close(); channel.stop(); meaning.show(null); return; }
   if (!current() && state.radios.length) selected = (state.radios.find(r => running(r) && state.status?.adsb.radio !== r.id) || state.radios[0]).id;
-  if (current()) select(selected);
+  if (!current()) return;
+  // A locked radio may have moved: go on where the VFO still makes sense.
+  const d = dial(), able = r => running(r) && covers(r, d.freq);
+  if (!able(current())) {
+    const other = state.radios.find(able), near = saved().filter(x => running(current()) && covers(current(), x.freq, 8000)).sort((a, b) => Math.abs(a.freq - d.freq) - Math.abs(b.freq - d.freq))[0];
+    if (other) { const c = { ...d }; select(other.id); set(c); return; }
+    if (near) set({ freq: near.freq, ...usual(near.freq), ...known(near.freq), squelch: near.squelch });
+  }
+  select(selected);
 }
 
 // Keys while the console is open. Returns true if the key was used.
 export function key(e) {
   if (/^[0-9.]$/.test(e.key)) { e.preventDefault(); entry(e.key); return true; }
-  const act = { ArrowRight: () => stepBy(1), ArrowLeft: () => stepBy(-1), ArrowUp: () => stepBy(10), ArrowDown: () => stepBy(-10), '+': () => scope.zoom(.5), '=': () => scope.zoom(.5), '-': () => scope.zoom(2), ' ': () => listen(), n: () => seek(1), p: () => seek(-1), g: () => toggleGoto(true), m: () => { const k = Object.keys(modes); set({ mode: k[(k.indexOf(dial().mode) + 1) % k.length] }); }, Escape: () => toggleGoto(false), x: () => expert(!$('explore').classList.contains('expert')) }[e.key];
+  const act = { ArrowRight: () => stepBy(1), ArrowLeft: () => stepBy(-1), ArrowUp: () => stepBy(10), ArrowDown: () => stepBy(-10), '+': () => scope.zoom(.5), '=': () => scope.zoom(.5), '-': () => scope.zoom(2), ' ': () => listen(), n: () => seek(1), p: () => seek(-1), g: () => toggleGoto(true), m: () => { const k = Object.keys(modes); set({ mode: k[(k.indexOf(dial().mode) + 1) % k.length] }); }, Escape: () => toggleGoto(false) }[e.key];
   if (!act || !dial()) return false;
   e.preventDefault(); act();
   return true;
 }
-
-const expert = v => { $('explore').classList.toggle('expert', v); $('more-controls').setAttribute('aria-pressed', v); store('expert', v); scope.dirty = true; };
 
 export function start() {
   scope = new Scope($('scope'), $('overview'), {
@@ -427,15 +410,9 @@ export function start() {
   scope.split = store('split') ?? .4;
   channel = new Channel($('channel'), () => { const d = dial(); return d && edges(d); });
   buildDial(); buildDisplay(); pointing();
-  $('more-controls').onclick = () => expert(!$('explore').classList.contains('expert')); expert(store('expert') ?? false);
-  $('give-back').onclick = giveBack;
-  addEventListener('pagehide', giveBack);
   document.addEventListener('pointerdown', e => { if (!$('goto-pop').hidden && !e.target.closest('#goto-pop, #goto')) toggleGoto(false); });
-  on('receivers', () => {
-    // After a reload, take back the receivers this browser was hearing.
-    for (const r of state.receivers) if (r.temp && r.radio && !own[r.radio] && audio.listening.has(r.id)) { own[r.radio] = r.id; sets[r.radio] = { ...dial(r.radio), freq: r.freq, mode: r.mode, width: r.width || 0, squelch: r.squelch }; }
-    for (const id of audio.listening) if (!state.receivers.some(r => r.id === id) && !Object.values(own).includes(id)) audio.listening.delete(id);
-  });
+  // A radio that was locked again has left what the VFO was playing.
+  on('radios', () => { for (const r of state.radios) if (r.auto && playing(r.id) && !covers(r, dial(r.id).freq)) audio.set(own[r.id], false); });
   on('radios status', () => { if (active) { if (!current()) show(true); drawTabs(); drawDial(); retune(); } });
   on('receivers receiver listening taping', () => { if (active) drawDial(); });
   setInterval(() => active && audio.taping && drawDial(), 500);

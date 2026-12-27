@@ -1,5 +1,5 @@
 // The spectrum and waterfall of one radio, and the close-up of the tuned
-// channel. Drawing only: what to do with a click is decided in radios.js.
+// channel. Drawing only: what to do with a click is decided in receiver.js.
 import { connect, wsURL, mhz } from './util.js';
 
 const MONO = '"B612 Mono", ui-monospace, monospace';
@@ -15,13 +15,16 @@ const lut = name => Uint32Array.from({ length: 256 }, (_, i) => {
   return (0xff000000 | c[2] << 16 | c[1] << 8 | c[0]) >>> 0;
 });
 
-// What lies where: low MHz, high MHz, name, colour group.
+// Band plan: low MHz, high MHz, name, kind.
 export const bands = [
-  [2.85, 22, 'HF aeronautical', 'air'], [88, 108, 'FM broadcast', 'cast'], [108, 117.975, 'VOR and ILS', 'nav'], [117.975, 137, 'Airband', 'air'], [137, 138, 'Weather satellites', 'other'], [144, 148, '2 m amateur', 'ham'], [156, 162.025, 'Marine', 'other'],
-  [162.4, 162.55, 'Weather radio', 'cast'], [225, 328.6, 'Military air', 'air'], [328.6, 335.4, 'Glide slope', 'nav'], [335.4, 399.9, 'Military air', 'air'], [406, 406.1, 'Distress beacons', 'nav'], [430, 450, '70 cm amateur', 'ham'], [462.55, 467.725, 'FRS and GMRS', 'other'],
-  [960, 977, 'DME', 'nav'], [977, 979, 'UAT 978', 'air'], [979, 1029, 'DME', 'nav'], [1029, 1031, 'Interrogation 1030', 'nav'], [1031, 1089, 'DME', 'nav'], [1089, 1091, 'ADS-B 1090', 'air'], [1091, 1215, 'DME', 'nav'], [1525, 1559, 'Inmarsat', 'other'], [1574, 1577, 'GPS L1', 'nav'],
+  [.19, .535, 'NDB', 'nav'], [.535, 1.705, 'AM BC', 'cast'], [2.85, 22, 'HF AERO', 'air'], [26.96, 27.41, 'CB', 'other'], [28, 29.7, '10 m HAM', 'ham'], [50, 54, '6 m HAM', 'ham'],
+  [87.5, 108, 'FM BROADCAST', 'cast'], [108, 112, 'ILS LOC / VOR', 'nav'], [112, 117.975, 'VOR', 'nav'], [117.975, 136.6, 'VHF AIRBAND', 'air'], [136.6, 137, 'VDL2', 'data'], [137, 138, 'WX SAT', 'other'], [144, 148, '2 m HAM', 'ham'],
+  [156, 162.025, 'MARINE VHF', 'other'], [162.4, 162.55, 'WX RADIO', 'cast'], [174, 216, 'VHF TV', 'cast'], [225, 328.6, 'MIL UHF AIR', 'air'], [328.6, 335.4, 'ILS GS', 'nav'], [335.4, 399.9, 'MIL UHF AIR', 'air'], [406, 406.1, 'ELT 406', 'nav'],
+  [420, 450, '70 cm HAM', 'ham'], [462.55, 467.725, 'FRS / GMRS', 'other'], [470, 608, 'UHF TV', 'cast'], [617, 894, 'CELLULAR', 'other'], [902, 928, 'ISM 900', 'other'],
+  [960, 977, 'DME / TACAN', 'nav'], [977, 979, 'UAT 978', 'data'], [979, 1029, 'DME / TACAN', 'nav'], [1029, 1031, 'SSR 1030', 'nav'], [1031, 1087, 'DME / TACAN', 'nav'], [1087, 1093, '1090ES', 'data'], [1093, 1164, 'DME / TACAN', 'nav'], [1164, 1300, 'GNSS L5 / L2', 'nav'],
+  [1525, 1559, 'INMARSAT', 'data'], [1559, 1610, 'GNSS L1', 'nav'], [1616, 1626.5, 'IRIDIUM', 'data'], [1710, 2155, 'CELLULAR', 'other'], [2400, 2483.5, 'ISM 2.4', 'other'], [2700, 2900, 'ASR RADAR', 'nav'], [4200, 4400, 'RAD ALT', 'nav'], [5030, 5091, 'MLS', 'nav'], [5725, 5875, 'ISM 5.8', 'other'],
 ];
-const bandColor = { air: '#4fe08a', nav: '#5fa5cf', cast: '#ffb02e', ham: '#b394ff', other: '#8c999b' };
+export const bandColor = { air: '#4fe08a', data: '#5fe3f5', nav: '#6fa8d8', cast: '#ffb02e', ham: '#b394ff', other: '#8c999b' };
 export const bandAt = hz => bands.find(b => hz >= b[0] * 1e6 && hz < b[1] * 1e6)?.[2] || '';
 
 export function fit(c) {

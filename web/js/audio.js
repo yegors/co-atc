@@ -27,18 +27,30 @@ export const audio = {
     this.strips = new Map();
     this.sock = connect(wsURL('/api/audio'), { open: () => this.update(), message: b => this.play(b) });
   },
+  // keep stores what to listen to next time: saved channels only. The dial's
+  // receiver ends with the page.
+  temp: new Set(),
+  keep() { store('listening', [...this.listening].filter(id => !this.temp.has(id))); },
   update() { this.sock?.send(JSON.stringify({ listen: [...this.listening] })); },
   set(ids, on) {
     this.start();
     for (const id of [].concat(ids)) on ? this.listening.add(id) : this.listening.delete(id);
-    store('listening', [...this.listening]);
-    this.update();
+    if (this.solo && !this.listening.has(this.solo)) this.solo = null;
+    this.keep(); this.update(); this.mix();
     emit('listening');
+  },
+  // muteAll silences everything: channels, the dial and replays.
+  muteAll() { this.source?.stop(); this.source = null; this.clip = null; emit('clip'); this.set([...this.listening], false); },
+  // known drops what no longer exists on the server.
+  known(ids) {
+    let gone = false;
+    for (const id of this.listening) if (!ids.has(id)) { this.listening.delete(id); gone = true; }
+    if (gone) { this.keep(); this.update(); emit('listening'); }
   },
   setVolume(v) { this.volume = v; store('volume', v); if (this.gain) this.gain.gain.value = v; emit('volume'); },
   setLevel(id, v) { this.levels[id] = v; store('levels', this.levels); this.mix(); },
   setSolo(id) { this.solo = this.solo === id ? null : id; this.mix(); emit('listening'); },
-  mix() { for (const [id, g] of this.strips || []) g.gain.value = this.solo && this.solo !== id ? 0 : this.levels[id] ?? 1; },
+  mix() { for (const [id, g] of this.strips || []) g.gain.value = !this.listening.has(id) || this.solo && this.solo !== id ? 0 : this.levels[id] ?? 1; },
   strip(id) {
     let g = this.strips.get(id);
     if (!g) { g = this.ctx.createGain(); g.connect(this.gain); this.strips.set(id, g); this.mix(); }
@@ -48,7 +60,9 @@ export const audio = {
   // jumps to live again, so delay never builds up. A frame is always 20 ms;
   // its length gives the sample rate.
   play(buf) {
-    const id = new DataView(buf).getUint32(0, true), pcm = new Int16Array(buf, 4), rate = pcm.length * 50;
+    const id = new DataView(buf).getUint32(0, true);
+    if (!this.listening.has(id)) return; // muted while this was on its way
+    const pcm = new Int16Array(buf, 4), rate = pcm.length * 50;
     const b = this.ctx.createBuffer(1, pcm.length, rate), d = b.getChannelData(0);
     let sum = 0;
     for (let i = 0; i < d.length; i++) { d[i] = pcm[i] / 32768; sum += d[i] * d[i]; }

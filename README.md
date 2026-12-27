@@ -9,13 +9,15 @@ A self-contained station for watching and listening to the airspace around an ai
 - **Transcription (optional):** through OpenAI or any compatible local server. Only speech is sent. Aircraft named in the text are linked to the map.
 - **Assistant (optional):** ask about the traffic by text or voice.
 - **Scope:** target table with phase filters, arrival sequence with spacing, cockpit instruments for the selected aircraft, predicted path, conflict warnings, measuring, winds measured by aircraft, and replay of the last 7 days. FAA charts, satellite, rain radar and airspace as layers. Press `?` for the keys.
-- **Clear voices:** several radios that hear the same channel are added up in phase. Automatic squelch, noise reduction and levelling. Autopilot points the radios where they are most useful.
-- **Signals made visible:** who speaks when, with a colour for each transmitter; position messages taken apart bit by bit, in plain words; text messages between aircraft and ground (VDL mode 2); names and songs of FM stations; bearings from radio beacons.
-- **Explorer:** a dial for anything the radios reach, with spectrum and waterfall. Simple at first; *Expert* shows mode, filter, squelch, step and display controls. It borrows a radio and gives it back.
+- **Clear voices:** several radios that hear the same channel are added up in phase. Automatic squelch, noise reduction and levelling. Radios locked to the airband place themselves to cover the most channels; unlock one to take it anywhere it can tune.
+- **Airband console:** one row for each channel with signal, last call and a timeline of who spoke when, coloured by transmitter.
+- **Datalink:** VDL mode 2 and ACARS with their meaning: controller messages (CPDLC), positions, flight progress, engine and maintenance reports, crew messages. Raw text always beside it.
+- **ADS-B:** the raw 1090 MHz feed with decoded values, reception per aircraft, and any message opened down to its pulses and bits.
+- **Receiver:** a VFO from 1 MHz to 6 GHz, as far as the radios reach, on one continuous spectrum with band plan, waterfall, RDS and VOR radials.
 
-![Conversations](docs/radios.png)
-![A position message taken apart](docs/message.png)
-![Aircraft texts](docs/texts.png)
+![Airband](docs/radios.png)
+![Raw 1090 MHz messages](docs/message.png)
+![Datalink](docs/texts.png)
 
 - **For other programs:** raw samples with exact start times and no hidden gaps, recordings, winds aloft, audio, spectrum, aircraft and events over the LAN, plus rtl_tcp and Beast. See [docs/radio_api.md](docs/radio_api.md).
 
@@ -43,7 +45,7 @@ go build -o bin/co-atc ./cmd/co-atc
 
 1. **Setup:** enter the airport's ICAO code.
 2. **Radios:** turn on the radio with the 1090 MHz antenna and tune it to 1090 MHz with a 2.4 MHz span. Aircraft appear within seconds.
-3. **Radios:** switch on *Autopilot* for the others and add channels. They tune themselves.
+3. **Radios:** lock the others to the airband (padlock) and add channels. They tune themselves.
 
 The user running it needs access to the USB devices, normally through a udev rule. [deploy/co-atc.service](deploy/co-atc.service) is an example systemd unit.
 

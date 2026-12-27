@@ -241,10 +241,18 @@ Learned on the way:
 
 - **The HackRF was losing samples unnoticed.** Above about 16.4 MS/s its firmware drops exactly 16 or 32 samples, some 45 times a second at 17.28 MS/s. Each gap makes every signal jump in phase. At 16.384 MS/s and below there are none, and a false signal at 120 MHz went from 54 to 69 dB below the real one. The driver no longer offers higher rates. The clock correction is now 24.1 ppm, measured against the Airspy.
 - **Voice:** AM detection locked to the carrier, both antennas added in phase, automatic squelch, noise reduction and levelling. Seen live: 19.6 and 22.5 dB on single antennas, 24.0 dB together.
-- **Autopilot** places radios where they are most useful together, learns per channel which one hears better, and turns the gain down on overload. Tuning by hand or a reservation overrides it.
+- **Airband lock** (was called autopilot) places radios where they are most useful together, learns per channel which one hears better, and turns the gain down on overload. Tuning by hand or a reservation overrides it.
 - **Decoded:** aircraft texts (VDL mode 2, 14 channels; 19 of the 20 transmissions in the test recording), FM station names and songs (RDS, six stations), bit-by-bit explanations of Mode S messages.
 - **Beacons (VOR, ILS)** are read correctly in synthetic tests. No real beacon here was strong enough for a bearing yet.
 - **Speakers** are told apart by how far their transmitter is off frequency. That is a strong hint, not proof of identity.
 - **Interface:** Radios is one ribbon of the spectrum with a view for each kind of signal. Exploring borrows a radio by reservation and returns it.
 
 **Not done:** runs of 24 hours and 7 days; recovery from unplugging a radio; comparison with `rtl_airband` on the same recording; the assistant and transcription against the real OpenAI service; internet audio streams; Prometheus metrics and an OpenAPI description.
+
+**2026-12-27, Radios page rebuilt after feedback:**
+
+- Standard names instead of explanations; those are only in tooltips. One continuous spectrum from 1 MHz to 6 GHz instead of named places.
+- Radios are *locked to the airband* or *unlocked*. Unlocking asks first; an unlocked radio stays where it is tuned. The borrow-and-return scheme of the page is gone; reservations remain for programs.
+- Fixed rows and heights: nothing moves when somebody starts or stops speaking.
+- Fixed: a finished transmission kept showing as live; the receiver's sound played on, unlisted, after leaving the page and while everything was muted; a playing VFO kept a locked radio off the airband; radios moved back and forth for small gains.
+- ACARS messages are read for their meaning (`internal/acars`), joined from blocks and kept for 7 days.

@@ -4,25 +4,27 @@
 import { el } from './util.js';
 
 const terms = {
-  autopilot: ['Autopilot', 'co-atc places this radio where it is most useful together with the others, and turns it down when a strong signal would overload it. Tune the radio yourself and autopilot lets go of it.'],
-  snr: ['How clear it is', 'How much stronger the voice is than the background noise. Above 20 dB it sounds like a phone call. Below 6 dB only words you expect can be understood. Every 3 dB is twice the strength.'],
-  squelch: ['Squelch', 'Keeps the loudspeaker silent until somebody speaks. On automatic, co-atc recognises the radio wave of a transmitter itself, which works for far weaker voices than listening for loudness.'],
-  clean: ['Noise cleaning', 'Removes hiss from between and behind the words. It knows exactly how much noise there is at each moment, because a voice transmission leaves half of its signal empty. Strong can sound a little hollow.'],
-  antennas: ['Two antennas, one voice', 'Both radios hear the same voice, but each has its own noise. Added up exactly in step, the voice grows and the noise does not. It is like having two ears.'],
-  speaker: ['Telling voices apart', 'Every transmitter is a tiny bit off its exact frequency, each by its own amount. That works like a fingerprint: the same colour is the same transmitter. co-atc does not know who it is.'],
-  gain: ['Gain', 'How much a signal is made stronger before it becomes numbers. Too little and weak signals drown, too much and strong ones distort everything. Autopilot keeps out of trouble.'],
-  bandwidth: ['Bandwidth', 'How wide a piece of the spectrum the radio takes in at once. Everything inside can be received at the same time.'],
-  ppm: ['Clock error', 'Cheap radios are a little off frequency. This number corrects it. One ppm at 120 MHz is 120 Hz.'],
-  mode: ['Kind of transmission', 'How the sound is packed into the radio wave. Aircraft use AM, music stations wide FM, boats and handheld radios narrow FM. co-atc picks the usual one for each part of the spectrum.'],
-  filter: ['Filter', 'How wide a slice around the frequency you hear. Narrow keeps neighbours and noise out, wide sounds fuller.'],
-  adsb: ['Aircraft positions', 'Aircraft announce who and where they are about six times a second, on one frequency for the whole world: 1090 MHz. That is ADS-B, and it feeds the map.'],
-  datalink: ['Aircraft texts', 'Crews and airlines also send each other text messages by radio, much like SMS: gate numbers, fuel, weather, engine reports. The technical name is VDL mode 2.'],
-  symbols: ['The eight points', 'The sender turns its wave to one of eight directions, 10,500 times a second. Each turn carries three bits. Tight clusters mean a clean signal; a cloud means noise.'],
-  rds: ['Station text', 'Music stations hide a slow data channel above the range of hearing. It carries their name and the song.'],
-  vor: ['Radio lighthouse', 'A VOR sends a signal that depends on the direction you are in. Compared with a second one that does not, it gives your bearing from the beacon. Aircraft have found their way with it since the 1940s.'],
-  waterfall: ['Waterfall', 'Each line is a snapshot of the spectrum, the newest on top. Brighter is stronger. A voice looks like a bright column with fringes, steady carriers like straight lines.'],
-  clipping: ['Overload', 'The signal is larger than the radio can measure, so its tops are cut off and false signals appear everywhere.'],
-  missing: ['Missing samples', 'The radio could not deliver everything in time, usually because the USB connection is full. It makes crackles and breaks up data.'],
+  lock: ['Radio lock', 'Locked to the airband: co-atc sets the centre frequency within 118 to 137 MHz, so that all radios together cover the most channels. Unlocked: the radio stays wherever it is tuned, until it is locked again.'],
+  snr: ['SNR', 'Carrier above the noise in the channel filter. 6 dB is barely readable, 10 dB readable with effort, 20 dB and more is clean. Shown with the readability scale used on the air, 1 to 5.'],
+  squelch: ['Squelch', 'Automatic opens on the AM carrier itself, not on loudness, so it works down to very weak stations. A number opens at that many dB above the noise.'],
+  clean: ['Noise reduction', 'Spectral noise reduction for AM. The noise is measured continuously from the sideband phase that carries no voice.'],
+  antennas: ['Diversity combining', 'Every radio that has the channel in its window contributes. The signals are aligned in phase and weighted by their SNR (maximum-ratio combining), so the sum is better than the best one alone.'],
+  speaker: ['Transmitters', 'Transmitters differ by some tens to hundreds of hertz from the nominal frequency. Transmissions with the same carrier offset get the same colour. This is a hint, not an identification.'],
+  gain: ['Gain', 'Front-end gain by stage. Too little and weak signals drown in quantisation noise, too much and strong ones clip. Overload protection lowers it on its own when the converter clips.'],
+  bandwidth: ['Sample rate', 'Equal to the width of the window. The outer edges are rolled off by the filter and not used.'],
+  ppm: ['Clock error', 'Error of the reference oscillator in parts per million. 1 ppm at 120 MHz is 120 Hz.'],
+  mode: ['Demodulator', 'Aviation voice is AM on VHF and UHF, USB on HF. Broadcast is wide FM. Marine, amateur and weather radio are narrow FM.'],
+  filter: ['Filter', 'Channel filter bandwidth.'],
+  adsb: ['Mode S and ADS-B, 1090 MHz', 'All downlink formats: ADS-B squitters (DF17), replies to radar (DF4, 5, 20, 21), all-call (DF11) and ACAS (DF0, 16).'],
+  datalink: ['Where these come from', 'VDL mode 2 on 136.650 to 136.975 MHz. Aircraft talk to ground stations of two networks, ARINC and SITA, which pass the messages on to airlines, manufacturers and air traffic control. Most are written by machines: flight computers, engine monitoring, maintenance computers. Crews type few of them.'],
+  symbols: ['Constellation', 'D8PSK, 10,500 symbols a second. Each point is one symbol after removing the turn since the last one. Tight clusters mean a clean signal.'],
+  inferred: ['Inferred', 'The format of this field is not published. Its meaning was worked out by comparing messages with what the aircraft was doing.'],
+  rds: ['RDS', 'Radio Data System: 1187.5 bit/s on a 57 kHz subcarrier.'],
+  vor: ['VOR', 'The radial is the phase difference between the 30 Hz AM and the 30 Hz FM on the 9960 Hz subcarrier.'],
+  waterfall: ['Waterfall', 'Power over frequency, newest on top.'],
+  clipping: ['Clipping', 'Share of samples at the limit of the converter. Anything above zero makes intermodulation products.'],
+  missing: ['Missing samples', 'Samples lost between radio and computer, usually on a crowded USB bus.'],
+  integrity: ['Integrity', 'NIC: containment radius. NACp: accuracy of the position. SIL: probability that the containment is exceeded. Higher is better.'],
 };
 export const term = k => terms[k];
 
@@ -62,5 +64,5 @@ export function start() {
   addEventListener('scroll', () => show(null), true);
 }
 
-// Words for numbers.
-export const clarity = snr => snr >= 25 ? 'Crystal clear' : snr >= 16 ? 'Clear' : snr >= 9 ? 'Easy to follow' : snr >= 4 ? 'Weak' : 'Barely there';
+// Readability as given on the air: 1 unreadable, 5 perfectly readable.
+export const readability = snr => snr >= 20 ? 5 : snr >= 13 ? 4 : snr >= 8 ? 3 : snr >= 4 ? 2 : 1;

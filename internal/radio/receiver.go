@@ -220,8 +220,6 @@ func (rx *Receiver) attach(r *Radio) {
 		rx.age = settling - 250
 	}
 	cfg := rx.cfg
-	changed := rx.wasOpen
-	rx.wasOpen = false
 	rx.mu.Unlock()
 	// Detaching waits for the radio's current block, which may be waiting for
 	// rx.mu, so it must happen unlocked.
@@ -231,6 +229,10 @@ func (rx *Receiver) attach(r *Radio) {
 	for _, h := range help {
 		h.remove()
 	}
+	rx.mu.Lock() // only now: the last block may have opened it
+	changed := rx.wasOpen
+	rx.wasOpen, rx.anyOpen, rx.loud = false, false, 0
+	rx.mu.Unlock()
 	if changed {
 		rx.onSwitch(rx.Status())
 	}
@@ -391,7 +393,7 @@ func (m *Manager) Voices() []Voice {
 	out := []Voice{}
 	for _, rx := range m.allReceivers() {
 		rx.mu.Lock()
-		open, loud := rx.wasOpen, rx.loud
+		open, loud := rx.wasOpen && time.Since(rx.lastOpen) < time.Second, rx.loud
 		rx.loud = 0
 		rx.mu.Unlock()
 		if open {

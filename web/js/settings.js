@@ -51,7 +51,7 @@ function draw() {
       el('small', {}, 'From adsb.lol, a free volunteer network. Updates every 5 seconds, within 100 nm. Never mixed with your own reception.'),
     ], f => ({ radio: f.radio.value, beast_port: +f.beast_port.value, internet: f.internet.checked })),
 
-    section('Aircraft texts', 'Reads the text messages that aircraft and airlines exchange by radio near 136.9 MHz (VDL mode 2). They appear under Radios.', 'datalink', [check('enabled', s.datalink?.enabled ?? true, 'Read aircraft texts')], f => ({ enabled: f.enabled.checked })),
+    section('Data link', 'Decodes VDL mode 2 and ACARS on 136.650 to 136.975 MHz. Messages appear under Radios, Datalink.', 'datalink', [check('enabled', s.datalink?.enabled ?? true, 'Decode data link')], f => ({ enabled: f.enabled.checked })),
 
     section('Weather', 'Airport reports from aviationweather.gov, every ten minutes.', 'weather', [check('enabled', s.weather.enabled, 'Fetch weather')], f => ({ enabled: f.enabled.checked })),
 

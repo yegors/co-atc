@@ -83,7 +83,8 @@ curl -X DELETE http://radio02:8000/api/radios/airspy/reservation -d '{"who":"wea
 
 - While reserved, only the same `who` can retune or release it; others get status 409. When it ends, the radio returns to its previous settings.
 - `PATCH` accepts `enabled`, `freq`, `rate`, `gains` (`{"lna":8}`), `ppm`, `label`, `antenna`, `tcp_port`, and `vfo`: `{freq, mode, width, squelch, step}`, the dial the web console remembers for this radio. Setting `vfo` changes nothing on the radio itself.
-- `auto` puts a radio on autopilot: co-atc places it where it helps most and lowers the gain on overload (`health.gain_cut`, in percent). Setting `freq` turns it off, unless `"auto":true` is in the same request. A reserved radio is never moved.
+- `auto`: true means locked to the airband. co-atc then chooses the frequency so that all locked radios together cover the most channels. Setting `freq` unlocks the radio, unless `"auto":true` is in the same request; it then stays where it is put, also after a restart, until `{"auto":true}`. A reserved radio is never moved.
+- On overload co-atc lowers the gain of any radio that is neither reserved nor receiving 1090 MHz (`health.gain_cut`, in percent).
 - `GET /api/radios` lists each radio's limits (`caps`), settings and health. `missing` above 0 means the USB bus is losing samples.
 - There is no transmit function, and antenna power (bias tee) is always off.
 
@@ -129,8 +130,16 @@ curl 'http://radio02:8000/api/messages?format=jsonl'         # last 10 minutes: 
 
 ## Aircraft texts (VDL mode 2)
 
-- `GET /api/datalink?hex=&limit=`: `{enabled, channels, list}`, newest first, since the last restart. Each entry is one transmission: `freq`, `radio`, `snr`, `offset`, `length` (ms), `fixed` (repaired bytes), `symbols` (i, q pairs, 100 = 1.0, up to 300 symbols), and `texts` with `title`, `text`, `hex`, `reg`, `flight`, `down` (true: from aircraft to ground).
-- Channels are only read while a radio covers 136.65 to 136.975 MHz. Autopilot does that when it can.
+- `GET /api/datalink?hex=&limit=&before=&q=`: `{enabled, channels, list}`, newest first, kept for 7 days. `before` takes an `id`, `q` searches the text. Each entry is one transmission: `freq`, `radio`, `snr`, `offset`, `length` (ms), `fixed` (repaired bytes), `symbols` (i, q pairs, 100 = 1.0, up to 300 symbols; not kept over a restart), and `texts` with `title`, `text`, `hex`, `reg`, `flight`, `down` (true: from aircraft to ground), `label`.
+- `meaning`: what an ACARS message says. `kind` (`atc`, `position`, `movement`, `weather`, `performance`, `maintenance`, `link`, `company`, `private`), `title`, `summary`, `system`, `facts` (`{name, value, guess}`; `guess` marks fields of unpublished formats, worked out by comparison), `lat`, `lon`, and `open`, the text after decompression.
+- Long messages come in blocks. Entries of one message share `group`; the newest has all of the text so far in `full`, and `missing` if a block was lost. `repeat` marks a retransmission.
+- Channels are only read while a radio covers 136.65 to 136.975 MHz. Radios locked to the airband do that when they can.
+
+## Live 1090 MHz messages
+
+`WS /api/messages/live?hex=` sends `{"list":[…]}` four times a second, every Mode S message, oldest first: `id`, `t` (Unix ms), `hex`, `df`, `tc`, `topic`, `v` (decoded values), `rssi` (dBFS), `fix` (repaired bits), `data` (hex), and `lat`, `lon` if it gave a position.
+
+Send `{"open":id}` for one message in detail: `{"detail":{…}}` adds `wave` (strength at 2.4 million values a second, base64 bytes, starting `lead` values before the message) and `parts`: `from`, `bits`, `group`, `name`, `value`, `plain`. The last 16,384 messages can be opened.
 
 ## Signals taken apart
 
@@ -138,7 +147,6 @@ curl 'http://radio02:8000/api/messages?format=jsonl'         # last 10 minutes: 
 
 | `kind` | Parameters | Sends |
 |---|---|---|
-| `adsb` | `hex`, optional | Mode S messages with `wave` (strength at 2.4 million values a second, base64 bytes, starting 5 before the message), `data` in hex, `says`, and `parts`: `from`, `bits`, `group`, `name`, `value`, `plain` |
 | `fm` | `freq` | four times a second: `pi`, `call`, `name`, `text`, `genre`, `stereo`, `mpx` (spectrum of the multiplex, 0 to 80 kHz) |
 | `beacon` | `freq` | four times a second: `kind` (`vor`, `ils`), `radial`, `ddm`, `ident`, `signal`. No `radial` until it is certain |
 

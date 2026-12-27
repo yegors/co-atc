@@ -28,13 +28,13 @@ function build() {
     const now = list.length ? seconds(list[list.length - 1].at) : 0, active = voices.filter(v => now - v.at < 1800);
     const most = active.reduce((a, b) => b.n > (a?.n || 2) ? b : a, null);
     for (const v of voices) v.color = v.own;
-    for (const v of active) { v.lead = v === most; if (v.lead) v.color = colors[0]; v.name = v.lead ? 'Controller, probably' : `Voice ${String.fromCharCode(64 + Math.min(26, active.filter(o => o !== most).indexOf(v) + 1))}`; }
+    for (const v of active) { v.lead = v === most; if (v.lead) v.color = colors[0]; v.name = v.lead ? 'ATC, probable' : `TX ${String.fromCharCode(64 + Math.min(26, active.filter(o => o !== most).indexOf(v) + 1))}`; }
     out.set('f' + freq, active);
   }
   return out;
 }
 const all = () => { if (!cache || size !== said.size) { cache = build(); size = said.size; } return cache; };
-export const speaker = t => all().get(t.id) || { color: OTHER, name: 'Unknown voice' };
+export const speaker = t => all().get(t.id) || { color: OTHER, name: 'TX ?' };
 // match finds who is speaking right now, from the measured offset.
 export function match(freq, offset) { return offset ? (all().get('f' + freq) || []).find(v => Math.abs(v.offset - offset) < near) || null : null; }
 export function start() { on('transmission', () => { cache = null; }); }

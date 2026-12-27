@@ -146,6 +146,9 @@ func (m *Manager) arrange() {
 			w.Ears, w.New = m.ears.at(s.Freq)
 		}
 		if s.Temp { // someone is listening to it right now
+			if w.Freq < airband-1e6 || w.Freq > airband+20e6 {
+				continue // for that a radio has to be unlocked
+			}
 			w.Value = 60
 		}
 		wants = append(wants, w)

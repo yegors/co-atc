@@ -1,22 +1,19 @@
-// What the signal under the dial is: a station with its song, a beacon with
-// its bearing, a conversation, or at least where one is in the spectrum.
-import { $, el, icon, text, connect, wsURL, mhz, deg } from './util.js';
+// What is known about the tuned frequency: RDS of a broadcast station, radial
+// and ident of a VOR, or the use of the band.
+import { $, el, text, connect, wsURL, mhz, deg } from './util.js';
 import { state } from './live.js';
 import { distance, bearing } from './geo.js';
 import { bandAt } from './waterfall.js';
+import { go } from './radios.js';
 
 const SANS = 'B612, system-ui, sans-serif';
 let key = '', sock = null, shape = '', names = new Set();
 const about = [
-  [87.5, 108, 'Music stations', 'Wide, busy shapes, always on. Click the middle of one and press Listen.'],
-  [108, 117.975, 'Radio beacons', 'Steady lines that never pause. Aircraft find runways and airways with them.'],
-  [117.975, 137, 'Aircraft voice', 'Short bright columns: someone is speaking. Between them there is silence.'],
-  [137, 138, 'Weather satellites', 'Quiet until a satellite passes overhead, then a wide block drifts through for ten minutes.'],
-  [144, 148, 'Radio amateurs', 'Hobby radio. Often quiet, busier in the evening.'], [430, 450, 'Radio amateurs', 'Hobby radio and small remote controls.'],
-  [156, 162.03, 'Boats and harbours', 'Ships talk on 156.8 MHz first, then agree on another channel.'],
-  [162.03, 162.56, 'Weather radio', 'The forecast, read aloud all day. One of seven channels is always strong.'],
-  [225, 400, 'Military aircraft', 'Same sound as other aircraft voice, but rare.'], [462.5, 467.8, 'Family radios', 'Little handheld radios.'],
-  [960, 1215, 'Distance and position', 'Very short pulses. Too fast to hear, but the map is made of them.'], [1574, 1577, 'GPS', 'Weaker than the noise. Only a computer that knows the code finds it.'],
+  [.19, .535, 'AM carrier keyed with a Morse ident', 'NDB, airport locators'], [.535, 1.705, 'AM, 10 kHz channels', 'Broadcast'], [2.85, 22, 'USB, SELCAL', 'Oceanic control, VOLMET, HFDL'],
+  [87.5, 108, 'Wide FM, 200 kHz channels, RDS on 57 kHz', 'Broadcast'], [108, 112, 'AM, 50 kHz channels. Localizers on odd 100 kHz', 'ILS localizer, terminal VOR, ATIS'], [112, 117.975, 'AM, 50 kHz channels, 30 Hz AM and FM on 9960 Hz', 'VOR, some with voice'],
+  [117.975, 136.6, 'AM, 25 kHz channels (8.33 kHz in Europe)', 'Air traffic control, ATIS, company'], [136.6, 137, 'VDL mode 2, D8PSK, 31.5 kbit/s', 'ACARS over AVLC, CPDLC'], [137, 138, 'LRPT, 72 kbaud QPSK', 'Meteor-M, on passes only'], [144, 148, 'FM, SSB, CW, APRS on 144.390', 'Amateur'],
+  [156, 162.025, 'Narrow FM, 25 kHz channels. Channel 16 on 156.800', 'Marine, AIS on 161.975 and 162.025'], [162.4, 162.56, 'Narrow FM, 7 channels', 'Environment Canada and NOAA weather'], [225, 400, 'AM, 25 kHz channels. Guard on 243.000', 'Military air, SATCOM downlinks'], [328.6, 335.4, 'AM, paired with the localizer', 'ILS glide slope'],
+  [406, 406.1, 'BPSK bursts', 'Emergency locator beacons'], [420, 450, 'FM, DMR, SSB', 'Amateur'], [462.5, 467.8, 'Narrow FM', 'FRS and GMRS handhelds'], [960, 1215, 'Pulse pairs, 1 MHz channels', 'DME, TACAN, secondary radar on 1030 and 1090'], [1525, 1559, 'QPSK and BPSK', 'Inmarsat, Aero ACARS on 1545'], [1559, 1610, 'Spread spectrum, below the noise', 'GPS L1, Galileo E1, GLONASS'],
 ];
 
 // show follows the dial. d is null while the page is closed.
@@ -32,9 +29,9 @@ export function show(d) {
   sock = connect(wsURL(`/api/decode?kind=${kind}&freq=${hz}`), { message: b => { const m = JSON.parse(b); if (m.error) return; kind === 'fm' ? station(box, m, hz) : beacon(box, m, hz); } });
 }
 function plain(box, d) {
-  const f = d.hz / 1e6, a = about.find(x => f >= x[0] && f < x[1]) || [0, 0, bandAt(d.hz) || 'Unlisted territory', 'Nothing is known about this spot. Strong steady lines are often electronics nearby.'];
-  const link = f > 136.6 && f < 137 ? ['Read these messages', 'text'] : f > 1088 && f < 1092 ? ['Take these messages apart', 'adsb'] : f >= 117.975 && f < 137 ? ['See all conversations', 'voice'] : null;
-  box.replaceChildren(el('p', { class: 'kicker' }, d.known ? 'Your channel' : 'What is here'), el('h3', {}, d.known ? d.known.name : a[2]), el('p', {}, a[3]), ...(link ? [el('button', { type: 'button', onclick: () => $('ribbon-go').querySelector(`[data-key=${link[1]}]`).click() }, link[0], icon('right'))] : []), ...(d.covered ? [] : [el('p', { class: 'note' }, 'No radio is pointed here right now.')]));
+  const f = d.hz / 1e6, a = about.find(x => f >= x[0] && f < x[1]), row = (k, v) => el('div', {}, el('dt', {}, k), el('dd', {}, v));
+  const link = f > 136.6 && f < 137 ? ['Open Datalink', 'datalink'] : f > 1088 && f < 1092 ? ['Open ADS-B', 'adsb'] : null;
+  box.replaceChildren(...(a ? [el('dl', { class: 'kv2' }, row('Use', a[3]), row('Signals', a[2]))] : []), ...(link ? [el('button', { type: 'button', onclick: () => go(link[1]) }, link[0])] : []));
 }
 const canvas = c => { const d = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); } const g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; };
 
@@ -43,16 +40,16 @@ const canvas = c => { const d = devicePixelRatio || 1, w = c.clientWidth, h = c.
 function station(box, m, hz) {
   if (shape !== 'fm') {
     shape = 'fm';
-    box.replaceChildren(el('p', { class: 'kicker', 'data-term': 'rds' }, 'Music station'), el('h3', { id: 'mn-name' }), el('p', { id: 'mn-text', class: 'song' }), el('p', { id: 'mn-facts' }), el('canvas', { id: 'mn-mpx' }), el('p', { class: 'note' }, 'Everything a station sends at once: the sound, a tone that announces stereo, the difference between left and right, and the text.'));
+    box.replaceChildren(el('p', { class: 'kicker', 'data-term': 'rds' }, 'FM broadcast, RDS'), el('h3', { id: 'mn-name' }), el('p', { id: 'mn-text', class: 'song' }), el('p', { id: 'mn-facts' }), el('canvas', { id: 'mn-mpx' }), el('p', { class: 'note' }, 'Baseband 0 to 80 kHz: mono, 19 kHz pilot, stereo difference, RDS.'));
   }
   // Some stations send the song in pieces where their name belongs.
   if (m?.name) names.add(m.name);
   text($('mn-name'), m?.call || (names.size === 1 ? m?.name : '') || `${mhz(hz, 1)} FM`);
-  text($('mn-text'), m?.text || (m ? m.good > .2 ? 'Receiving the station text…' : 'This station sends no text, or it is too weak.' : 'Listening…'));
-  text($('mn-facts'), m ? [m.genre, m.stereo ? 'Stereo' : 'Mono', m.call].filter(Boolean).join(', ') : '');
+  text($('mn-text'), m?.text || (m ? m.good > .2 ? 'RDS locked, waiting for radio text' : 'No RDS' : 'Decoding…'));
+  text($('mn-facts'), m ? [m.genre, m.stereo ? 'Stereo pilot' : 'Mono', m.call, m.name && names.size > 1 ? m.name : ''].filter(Boolean).join(', ') : '');
   if (!m) return;
   const v = typeof m.mpx === 'string' ? [...atob(m.mpx)].map(c => c.charCodeAt(0)) : m.mpx || [], [g, w, h] = canvas($('mn-mpx')), X = k => k / 80 * w, low = Math.min(...v.slice(130, 158)) - 6, tall = h - 34;
-  const parts = [[0, 15.5, 'Sound', '#e76624'], [18, 20, '', '#d28e05'], [23, 53, 'Stereo difference', '#338ced'], [55, 59.5, 'Text', '#00a888']];
+  const parts = [[0, 15.5, 'L+R', '#e76624'], [18, 20, '', '#d28e05'], [23, 53, 'L−R', '#338ced'], [55, 59.5, 'RDS', '#00a888']];
   for (const [a, b, name, color] of parts) {
     g.beginPath(); g.moveTo(X(a), tall);
     for (let i = Math.floor(a * 2); i <= Math.min(159, b * 2); i++) g.lineTo(X(i / 2), tall - Math.max(1, Math.min(tall - 4, (v[i] - low) / 110 * tall)));
@@ -69,12 +66,12 @@ function beacon(box, m, hz) {
   const expect = n && lat !== undefined ? ((bearing(n.lat, n.lon, lat, lon) - (state.area.declination || 0)) % 360 + 360) % 360 : null, off = n?.outages?.some(o => o.active);
   if (shape !== 'beacon') {
     shape = 'beacon';
-    box.replaceChildren(el('p', { class: 'kicker', 'data-term': 'vor' }, 'Radio beacon'), el('h3', { id: 'mn-name' }), el('p', { id: 'mn-text' }), el('canvas', { id: 'mn-rose' }), el('p', { id: 'mn-facts' }), el('p', { id: 'mn-morse', 'data-tip': 'Beacons say their name in Morse code every few seconds, so that pilots know they are on the right one.' }));
+    box.replaceChildren(el('p', { class: 'kicker', 'data-term': 'vor' }, 'VOR / ILS'), el('h3', { id: 'mn-name' }), el('p', { id: 'mn-text' }), el('canvas', { id: 'mn-rose' }), el('p', { id: 'mn-facts' }), el('p', { id: 'mn-morse', 'data-tip': 'Ident, 1020 Hz tone' }));
   }
-  text($('mn-name'), n ? `${n.name}` : ils ? 'Runway beam' : 'Unknown beacon');
-  text($('mn-text'), off ? 'Announced as out of service.' : m?.radial !== undefined ? `You are on its ${deg(m.radial)} line.` : ils ? 'An instrument landing system. It shows aircraft the centre line of a runway.' : !m || m.signal < 24 ? 'Too weak here. Beacons need a clear view, and this antenna was built for something else.' : 'The carrier is there. Working out the direction takes up to half a minute…');
-  text($('mn-facts'), [expect !== null && m?.radial !== undefined && `The map says ${deg(expect)}, ${Math.round(distance(n.lat, n.lon, lat, lon))} nm away`, m && `Signal ${Math.max(0, Math.round(m.signal))} dB`].filter(Boolean).join('. '));
-  text($('mn-morse'), m?.ident ? `${m.ident} in Morse: ${m.morse}` : n?.ident ? `Its name is ${n.ident}` : '');
+  text($('mn-name'), n ? `${n.name}` : ils ? 'ILS localizer' : 'Unlisted station');
+  text($('mn-text'), off ? 'NOTAM: out of service' : m?.radial !== undefined ? `Radial ${deg(m.radial)} measured` : ils ? '90 and 150 Hz tones found' : !m || m.signal < 24 ? 'Carrier too weak to decode' : 'Carrier found, measuring the radial (up to 30 s)');
+  text($('mn-facts'), [expect !== null && m?.radial !== undefined && `Expected ${deg(expect)}, distance ${Math.round(distance(n.lat, n.lon, lat, lon))} nm`, m && `SNR ${Math.max(0, Math.round(m.signal))} dB`].filter(Boolean).join('. '));
+  text($('mn-morse'), m?.ident ? `Ident ${m.ident}  ${m.morse}` : n?.ident ? `Published ident ${n.ident}` : '');
   const [g, w, h] = canvas($('mn-rose')), cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 18;
   g.font = `11px ${SANS}`; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (let a = 0; a < 360; a += 10) { const r = a * Math.PI / 180, long = a % 30 === 0, s = Math.sin(r), c = -Math.cos(r); g.strokeStyle = long ? '#5b706e' : '#2c3c42'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx + s * R, cy + c * R); g.lineTo(cx + s * (R - (long ? 9 : 5)), cy + c * (R - (long ? 9 : 5))); g.stroke(); if (long) { g.fillStyle = a % 90 ? '#7f9392' : '#e4edeb'; g.fillText({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' }[a] || a / 10, cx + s * (R + 11), cy + c * (R + 11)); } }
