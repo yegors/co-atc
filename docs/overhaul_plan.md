@@ -1,0 +1,218 @@
+# co-atc overhaul plan
+
+Date: 2026-12-26, revision 2. Status: in progress on branch `overhaul`; see section 11.
+
+## 1. Decisions
+
+| Topic | Decision |
+|---|---|
+| Licence | MIT. All radio code is our own. Other projects are read for techniques and pitfalls, never copied, and credited in comments |
+| Legacy | None carried over: no old API, config file, stream ports or database format |
+| Radios | Any radio can be tuned to anything it supports, from the UI or API |
+| Audio | co-atc plays whatever is tuned. No configured stream URLs |
+| Settings | One store in the database, edited in the UI |
+| Access | Open on the LAN. LAN security is out of scope |
+| History | 7 days, with far fewer disk writes |
+| Raw IQ | Any LAN program can stream samples from any radio, whole window or a slice |
+| Development | This machine is the dev instance. New versions run in place; outages are fine |
+| Cloud ADS-B and audio | Supported for people without radios, as a secondary mode |
+
+## 2. Architecture
+
+One Go program, one service, one database, one web UI built in.
+
+```
+ SOURCES                  RADIO                         CORE                 ATC
+ RTL-SDR ┐            ┌ ADS-B decoder ──────┐     ┌ live state ┐     ┌ phases, runways, alerts
+ HackRF  ├ device ────┼ voice receivers ────┼────▶│ event bus  │────▶│ transcription
+ Airspy  ┘ manager    └ spectrum, recorder ─┘     └─────┬──────┘     └ voice assistant
+ recording file ▲                                       │
+                └──── settings store ◀──── UI/API ◀─────┴────▶ history (batched)
+ cloud / network feeds (secondary) ─────────────────────▲
+```
+
+Rules that keep it clean:
+
+- `radio` knows nothing about aircraft phases, AI or the UI. `atc` knows nothing about USB or samples. They meet only at the event bus.
+- Live data never waits for the database, a browser or the internet.
+- Every consumer has its own bounded queue. A slow one loses old data and never delays others.
+- Every value has a receive time and a source. "Unknown" is never stored as zero.
+
+*Change from revision 1:* I proposed two services. One is simpler and suits shared settings and tight integration. The cost is that restarting co-atc pauses reception for a few seconds.
+
+### Packages
+
+| Package | Job |
+|---|---|
+| `usb`, `sdr/{rtlsdr,hackrf,airspy,file}` | Linux USB access and one driver per radio. No C libraries, no transmit code |
+| `dsp` | FFT, channelizer, filters, AM/FM detection, squelch, gain control |
+| `radio` | Device manager, receivers, spectrum, recorder |
+| `modes` | ADS-B demodulation, message and position decoding |
+| `core` | Live state, event bus, settings |
+| `history` | Batched storage and retention |
+| `atc` | Flight phases, runways, prediction, alerts, clearances |
+| `speech`, `assistant` | Transcription and voice chat |
+| `cloud` | Optional internet sources |
+| `api`, `web` | LAN API and UI |
+
+From today's code, flight-phase rules, runway tracking, reference data, weather, the map modules and the visual design are worth porting. Each is reviewed and tested on the way in.
+
+## 3. Radio stack
+
+### Tuning any radio
+
+The key idea: **a receiver is separate from a radio.**
+
+- A **receiver** is something you want to hear or decode: "132.8 AM, Arrivals" or "ADS-B".
+- A **radio** covers a window of spectrum at a time: about 2.4 MHz (RTL-SDR), 10 MHz (Airspy), 18 MHz (HackRF).
+- The device manager assigns each receiver to a radio whose window contains it. Any number can share one radio.
+
+What happens when you tune:
+
+| Action | Result |
+|---|---|
+| Frequency is inside a radio's current window | Plays at once; nothing else changes |
+| Frequency is outside every window | Choose a radio, or let co-atc use an idle one |
+| That radio is doing a job | It retunes, and the UI shows which receivers went off air |
+| Finished | One click restores the saved profile; an automatic return timer is optional |
+
+Profiles save a complete setup, such as "Pearson normal" or "Airspy on airband". If a radio disappears, its receivers move to another radio where frequency range and window allow.
+
+The software will not restrict tuning, but the hardware does. The antennas and the FM filter and amplifier on the HackRF favour particular bands, so the UI shows each radio's antenna chain as a note.
+
+### Voice
+
+- FFT channelizer, about 8 kHz filter per channel, AM detection, automatic gain and noise-based squelch. Narrow FM as an option when tuning around.
+- In simulation a proper filter gives 8-13 dB better audio than `rtl_airband` at its current settings, which uses only 46% of the samples. Not yet confirmed on air.
+- Every receiver stays separate, with its own audio, meters and squelch state. "Tower" is a group of receivers, not a fixed mix.
+- Transcription gets only speech, labelled with the exact frequency and start time.
+
+### ADS-B
+
+- Demodulator at 2.4 MS/s for the RTL-SDR and higher rates for the Airspy, with error repair and position decoding.
+- The hardest part of the project: `readsb` has years of tuning behind it.
+
+### Control panel
+
+- **Radios:** tune, rate, gains, profile, antenna note, USB health, dropped samples, clipping.
+- **Spectrum and waterfall:** any radio. Click to listen, drag to retune, save as a receiver.
+- **Receivers:** signal, noise and squelch meters, last heard, volume, squelch, group.
+- **ADS-B:** message rate, signal levels, range by direction, message inspector.
+- **Debugging:** record and replay samples, sweep a band, compare gain settings, history charts.
+
+Bias tee is available but off by default and asks first, because it puts voltage on the antenna line.
+
+## 4. Settings store
+
+- All settings live in the database: station, radios, profiles, receivers, groups, squelch, transcription, AI, map, cloud sources.
+- Changes are validated and applied live, without a restart. Previous values are kept so a change can be undone.
+- First start: detect radios, ask for the airport, and suggest receivers from the airport frequency data already in the repo.
+- Export and import as one file for backup. API keys are never returned by the API and are left out of exports.
+- `config.toml` goes away. A one-time import brings over the current settings.
+- Only the listen address, data folder and log level stay as command-line options.
+
+## 5. Disk writes
+
+**251 GB/day is write traffic, not stored history.** The file held 247 MB after about an hour. Each aircraft gets its own transaction every second, touching a roughly 60-column row with its raw JSON plus seven indexes, and SQLite rewrites whole 4 KB pages in its log and then again in the database.
+
+I replayed 32 minutes of real traffic (about 81,000 rows, 147 aircraft) through different designs:
+
+| Design | Written per day | Size for 7 days |
+|---|---|---|
+| Today's | 218 GB | 38 GB |
+| Same data, one transaction per second | 115 GB | 38 GB |
+| **Track points only when needed, written every 10 s** | **0.8 GB** | **0.13 GB** |
+| Same, written every 60 s | 0.2 GB | 0.13 GB |
+
+- **A point is kept** when the aircraft is more than 50 m or 100 ft from where its last kept point predicts, or after 30 s.
+- **Accuracy:** the stored track is within 14 m of the received positions in the median and 109 m at the 99th percentile. The worst single case was 594 m.
+- **32% of position rows today are old positions stamped as new.** The new design drops them.
+- **Recommendation: every 10 s**, so a crash loses at most about 10 s of history. This is about 280 times less writing than the replay of today's design.
+- The full-rate track of each current aircraft stays in memory, so the live map loses nothing.
+- Phase changes, transcripts, clearances and per-minute reception statistics are stored too. They are small but not in the figures above, so the target is **under 2 GB/day**.
+- One database. Expired rows are deleted hourly in small steps, replacing the daily files whose cleanup leaves large leftovers.
+
+These are daily rates scaled from evening traffic. The measurement counts bytes sent to files, not the SSD's internal wear.
+
+## 6. LAN API
+
+| Need | Interface | Latency target, inside co-atc |
+|---|---|---|
+| Live aircraft, receivers, transcripts, alerts, health | WebSocket `/api/live`: subscribe by topic; snapshot, then changes | under 50 ms |
+| State, history, settings, tuning | REST `/api/...`, described with OpenAPI | n/a |
+| Audio of any receiver or group | WebSocket PCM; HTTP WAV for VLC and scripts | under 100 ms, plus the player's buffer |
+| Spectrum | Binary WebSocket, 10-20 frames/s | under 150 ms |
+| Samples from part of a radio's window | Binary WebSocket | best effort |
+| ADS-B for other tools | Beast on TCP 30005 | under 20 ms |
+| Metrics | Prometheus `/metrics` | n/a |
+
+- Today ADS-B waits on two unsynchronised one-second loops: about 1 s on average.
+- Audio is PCM: 32 kB/s per open receiver at 16 kHz, and nothing during silence.
+- `zerochan` will need a small update; it uses today's aircraft and weather endpoints.
+
+## 7. Cloud mode (secondary)
+
+- Aircraft from an internet ADS-B service or a networked receiver; audio from an internet stream the user supplies.
+- Off by default. Used when there is no local radio for that job, or when switched on explicitly.
+- Always labelled in the UI, and never merged silently with local data.
+- Implemented as adapters onto the same event bus. No radio or ATC code has special cases for it, and panel features that need a radio are hidden.
+- Slower updates and gaps are accepted. Providers' terms and limits apply.
+
+## 8. Dependencies after the overhaul
+
+| Removed | Kept |
+|---|---|
+| `readsb`, `rtl_airband`, SRT, SoapySDR, librtlsdr, libhackrf, libairspy, `tar1090`, `graphs1090`, `lighttpd`, ffmpeg, all CDN assets, `config.toml` | A few Go libraries compiled in (SQLite, WebSocket). OpenAI, weather and map tiles, all optional at startup |
+
+### Credits
+
+- Each file that uses an idea from elsewhere says so in a comment: project, link, what we learned, and that the code is our own. `CREDITS.md` collects them.
+- GPL projects (`readsb`, `rtl_airband`, `librtlsdr`, `stream1090`): study behaviour and techniques, then write our own version from notes and public specifications. No line-by-line translation.
+- `libhackrf` and `libairspy` are BSD-style and [GopherTrunk](https://github.com/MattCheramie/GopherTrunk) is Apache-2.0, so they are easier references. Same no-copy rule.
+
+## 9. Build order
+
+New versions run in place on this machine, so each step can be tried at once.
+
+| Phase | Work | Done when |
+|---|---|---|
+| **1. Core** | Settings, event bus, live state, history, live API, networked ADS-B input | Fed from today's `readsb`, it tracks the same aircraft; under 2 GB/day; a stalled client delays nobody |
+| **2. Radios** | USB layer, three drivers, device manager, recorder, spectrum, control panel | Airspy runs 24 h without loss; every radio can be tuned; unplugging recovers |
+| **3. Voice** | Channelizer, squelch, receivers, live audio, transcription | On the same recordings, no missed transmissions and audio at least as good as `rtl_airband` |
+| **4. ADS-B** | Demodulator and decoder | On the same recordings, at least 98% of `readsb`'s messages and positions, and no more bad positions |
+| **5. ATC and UI** | Port phases, alerts, assistant, map; rebuild the frontend with no CDNs | Everything you use today works |
+| **6. Switch** | Turn the old services off but leave them installed | 7 days live without faults, then remove them |
+| **7. Cloud mode** | Internet aircraft and audio sources | co-atc is useful with no radio attached |
+
+- **Testing:** recordings give old and new programs identical input. Interrupting reception to make them is fine.
+- **Tests come with the code.** Today there are two test files in total.
+- **Known bugs become tests:** a missing altitude treated as ground, squawk changes not shown, forecasts wrong through north, transcription dying after a gap, frozen data shown as live, clearance alerts never appearing.
+
+**Time.** I would guess 250,000-400,000 tokens of code and tests, or about 30-50 minutes of pure writing for me. Testing, debugging and rework come on top and will probably exceed that. The 24-hour and 7-day live runs and your reviews set the calendar.
+
+## 10. Risks
+
+| Risk | Response |
+|---|---|
+| ADS-B reception worse than `readsb` | Phase 4 test. Until it passes, `readsb` can feed the networked input |
+| Go drops samples under load | An unoptimized test handled 18 MS/s and 16 channels on 69% of one core of 16. Reuse buffers; verify with 24 h runs |
+| Unproven USB drivers | Airspy first, as the spare. Drivers sit behind one interface |
+| 1090 dongle dropouts, full USB bus 1 | Software reports and recovers. The hardware cause is still unproven |
+| Simulated audio gain smaller on air | Compared on recordings in phase 3 |
+
+Sources: [readsb](https://github.com/wiedehopf/readsb), [stream1090](https://github.com/mgrone/stream1090), [rs1090](https://github.com/xoolive/rs1090), [GopherTrunk](https://github.com/MattCheramie/GopherTrunk), [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+
+## 11. Progress
+
+**2026-12-26: radio stack running** (phase 2, and most of 3)
+
+- Own USB layer and drivers for all three radios, no C. Measured: Airspy 10.00 MS/s, HackRF 18.00 MS/s alone, RTL-SDR 2.39 MS/s in a short test; no samples lost in the computer.
+- Channelizer, AM/FM receivers, squelch, carrier tracking, spectrum, control panel, settings store, raw IQ over HTTP and rtl_tcp, reservations. API: `docs/radio_api.md`.
+- 16 airband channels plus the Airspy at full rate use about 0.8 of one core in total.
+
+Learned on the way:
+
+- The HackRF silently loses 1.2% of samples at 18 MS/s when the 1090 dongle shares its USB bus. 17.28 MS/s is clean. Such losses are now measured and shown.
+- The HackRF's clock is about 22.5 ppm off, 3 kHz at airband. That is corrected per radio, and each AM transmission is tracked.
+
+**Not done:** 24-hour runs, comparison with `rtl_airband` on the same recording, ADS-B decoding, transcription, map and flight logic, history, OpenAPI description.

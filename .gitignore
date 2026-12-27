@@ -40,3 +40,4 @@ Thumbs.db
 /configs/config.toml
 /configs/opensky_credentials.json
 config.toml
+/co-atc
