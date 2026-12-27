@@ -44,6 +44,7 @@ type Transmission struct {
 	Group    string    `json:"group"`
 	Freq     uint64    `json:"freq"`
 	Signal   float64   `json:"signal"` // dB above noise
+	Offset   int       `json:"offset"` // hertz the carrier was off the channel (AM)
 	Text     string    `json:"text,omitempty"`
 	State    string    `json:"state,omitempty"` // pending, failed; empty when settled
 	Aircraft []string  `json:"aircraft,omitempty"`

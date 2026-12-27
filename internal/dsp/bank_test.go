@@ -79,7 +79,7 @@ func testAMVoice(t *testing.T, err float64) {
 	b, _ := NewBank(rate)
 	s, _ := NewSlice(rate, AudioRate, 12000)
 	s.SetOffset(offset)
-	v := NewVoice(AM, 0, 6)
+	v := NewAMVoice(0, Auto)
 	var nm NoiseMeter
 	var audio []float32
 	openAt, closedAfter := -1, -1
@@ -104,7 +104,7 @@ func testAMVoice(t *testing.T, err float64) {
 				v.SetNoise(d)
 			}
 			var open bool
-			audio, open = v.Process(s.Take(f, seq), audio)
+			audio, open = v.Process(s.Take(f, seq), float64(ms)/1000, audio)
 			if open && openAt < 0 {
 				openAt = ms
 			}
@@ -114,14 +114,14 @@ func testAMVoice(t *testing.T, err float64) {
 		})
 		ms++
 	}
-	if openAt < onMs || openAt > onMs+30 {
+	if openAt < onMs || openAt > onMs+90 {
 		t.Errorf("squelch opened at %d ms, signal started at %d", openAt, onMs)
 	}
-	if closedAfter < offMs || closedAfter > offMs+400 {
+	if closedAfter < offMs || closedAfter > offMs+450 {
 		t.Errorf("squelch closed at %d ms, signal ended at %d", closedAfter, offMs)
 	}
 	// Tone-to-noise ratio in the audio while the signal is on.
-	seg := audio[(onMs+200)*16 : (offMs-50)*16]
+	seg := audio[(onMs+300)*16 : (offMs-50)*16]
 	tone, total := 0.0, 0.0
 	var re, im float64
 	for i, a := range seg {
@@ -145,19 +145,121 @@ func BenchmarkBank18M16Voices(b *testing.B) {
 		x[i] = complex(rand.Float32()-.5, rand.Float32()-.5)
 	}
 	var sl [16]*Slice
-	var vo [16]*Voice
+	var vo [16]*AMVoice
 	for i := range sl {
 		sl[i], _ = NewSlice(18000000, AudioRate, 12000)
 		sl[i].SetOffset(float64(i-8) * 1e6)
-		vo[i] = NewVoice(AM, 0, 6)
+		vo[i] = NewAMVoice(0, 0)
+		vo[i].SetNoise(1e-9)
 	}
 	var out []float32
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ { // one iteration is one millisecond of signal
 		bank.Process(x, func(f []complex64, seq int) {
 			for k := range sl {
-				out, _ = vo[k].Process(sl[k].Take(f, seq), out[:0])
+				out, _ = vo[k].Process(sl[k].Take(f, seq), 0, out[:0])
 			}
 		})
+	}
+}
+
+// am makes one antenna's view of a transmission: a chord whose carrier
+// is hz off and phase radians turned, late seconds behind, with its own noise.
+func am(r *rand.Rand, n int, hz, phase, late, cn0 float64) []complex64 {
+	z := make([]complex64, n)
+	sigma := math.Sqrt(math.Pow(10, -cn0/10) * AudioRate / 2)
+	for i := range z {
+		t := float64(i)/AudioRate - late
+		sn, c := math.Sincos(2*math.Pi*hz*t + phase)
+		a := 1.0
+		for _, f := range chord {
+			a += .15 * math.Sin(2*math.Pi*f*t)
+		}
+		z[i] = complex(float32(a*c+sigma*r.NormFloat64()), float32(a*sn+sigma*r.NormFloat64()))
+	}
+	return z
+}
+
+var chord = []float64{310, 523, 711, 1130, 1490, 2070, 2610}
+
+func purity(audio []float32) float64 {
+	total, tone := 0.0, 0.0
+	for _, a := range audio {
+		total += float64(a) * float64(a)
+	}
+	for _, f := range chord {
+		var re, im float64
+		for i, a := range audio {
+			sn, c := math.Sincos(2 * math.Pi * f * float64(i) / AudioRate)
+			re, im = re+float64(a)*c, im+float64(a)*sn
+		}
+		tone += 2 * (re*re + im*im) / float64(len(audio))
+	}
+	return 10 * math.Log10(tone/(total-tone))
+}
+
+func TestTwoAntennas(t *testing.T) {
+	const cn0, n = 48.0, 3 * AudioRate
+	r := rand.New(rand.NewSource(3))
+	const late = 5.3 / AudioRate // seconds the second radio's clock is unaware of
+	x, y := am(r, n, 210, .3, 0, cn0), am(r, n, -35, 2, late, cn0)
+	hear := func(two bool) float64 {
+		v := NewAMVoice(0, Auto)
+		v.Clean.Amount = 0
+		v.SetNoise(math.Pow(10, -cn0/10))
+		d := NewDetector(8000)
+		d.SetNoise(math.Pow(10, -cn0/10))
+		var f Feed
+		if two {
+			v.Join([]*Feed{&f})
+		}
+		var out []float32
+		for i := 0; i < n; i += 16 {
+			var s Soft
+			d.Process(y[i:i+16], &s)
+			f.Write(&s, float64(i-DetectorDelay)/AudioRate)
+			out, _ = v.Process(x[i:i+16], float64(i)/AudioRate, out)
+		}
+		if two && math.Abs(f.Fine()-5.3) > .5 {
+			t.Errorf("time difference found: %.2f samples, want 5.3", f.Fine())
+		}
+		return purity(out[2*AudioRate:])
+	}
+	one, two := hear(false), hear(true)
+	t.Logf("one antenna %.1f dB, two %.1f dB", one, two)
+	if two < one+2.3 {
+		t.Errorf("two antennas gain %.1f dB, want nearly 3", two-one)
+	}
+}
+
+func TestCleaner(t *testing.T) {
+	r := rand.New(rand.NewSource(4))
+	c := NewCleaner(8000)
+	var quiet, loud, inQ, inL float64
+	v, q := make([]float32, CleanHop), make([]float32, CleanHop)
+	for f := 0; f < 400; f++ {
+		on := f/50%2 == 1 // a tone that comes and goes
+		for i := range v {
+			v[i], q[i] = float32(.03*r.NormFloat64()), float32(.03*r.NormFloat64())
+			if on {
+				v[i] += float32(.2 * math.Sin(2*math.Pi*900*float64(f*CleanHop+i)/AudioRate))
+			}
+		}
+		out := c.Process(v, q, true, nil)
+		if f < 100 || f%50 < 10 {
+			continue
+		}
+		for i := range out {
+			if on {
+				loud, inL = loud+float64(out[i]*out[i]), inL+float64(v[i]*v[i])
+			} else {
+				quiet, inQ = quiet+float64(out[i]*out[i]), inQ+float64(v[i]*v[i])
+			}
+		}
+	}
+	before, after := db(inL)-db(inQ), db(loud)-db(quiet)
+	t.Logf("tone over noise: %.1f dB before, %.1f dB after", before, after)
+	if after < before+10 {
+		t.Errorf("noise between words is only %.1f dB lower", after-before)
 	}
 }

@@ -182,6 +182,13 @@ func (m *Manager) plan() {
 			rx.attach(best)
 			m.OnReceiver(rx.Status())
 		}
+		var others []*Radio
+		for _, r := range radios {
+			if best != nil && r != best && cfg.Radio == "" && cfg.Mode == dsp.AM && r.Covers(float64(cfg.Freq), cfg.Mode.Span(cfg.Width)) {
+				others = append(others, r)
+			}
+		}
+		rx.support(others)
 	}
 }
 
@@ -350,8 +357,11 @@ func (m *Manager) SaveReceiver(c ReceiverConfig) (ReceiverStatus, error) {
 	if c.Freq < 1e6 || c.Freq > 6e9 {
 		return ReceiverStatus{}, errors.New("freq must be in hertz, between 1 MHz and 6 GHz")
 	}
-	if math.IsNaN(c.Squelch) || c.Squelch < 0 || c.Squelch > 60 {
-		return ReceiverStatus{}, errors.New("squelch must be 0-60 dB")
+	if math.IsNaN(c.Squelch) || c.Squelch < 0 && c.Squelch != dsp.Auto || c.Squelch > 60 {
+		return ReceiverStatus{}, errors.New("squelch must be 0-60 dB, or -1 for automatic")
+	}
+	if _, ok := amounts[c.Clean]; !ok {
+		return ReceiverStatus{}, errors.New("clean must be off, light, normal or strong")
 	}
 	if c.Name == "" {
 		c.Name = strconv.FormatFloat(float64(c.Freq)/1e6, 'f', 3, 64)

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -101,12 +102,18 @@ func (l *Log) follow(ctx context.Context, rx *radio.Receiver) {
 	var start time.Time
 	var quiet, spoken time.Duration
 	var best float64
+	var offs []float64
 	finish := func() {
 		if spoken >= shortest {
 			end := len(pcm) - int(quiet.Seconds()*dsp.AudioRate)
-			l.add(rx, start, pcm[:max(0, end)], best)
+			slices.Sort(offs)
+			off := 0.0
+			if len(offs) > 0 {
+				off = offs[len(offs)/2]
+			}
+			l.add(rx, start, pcm[:max(0, end)], best, off)
 		}
-		pcm, quiet, spoken, best = nil, 0, 0, 0
+		pcm, quiet, spoken, best, offs = nil, 0, 0, 0, offs[:0]
 	}
 	for {
 		select {
@@ -125,6 +132,7 @@ func (l *Log) follow(ctx context.Context, rx *radio.Receiver) {
 				if spoken%(200*time.Millisecond) == 0 {
 					s := rx.Status()
 					best = math.Max(best, s.Signal-s.Noise)
+					offs = append(offs, s.Offset)
 				}
 				quiet, spoken = 0, spoken+frame
 			} else {
@@ -137,10 +145,10 @@ func (l *Log) follow(ctx context.Context, rx *radio.Receiver) {
 	}
 }
 
-func (l *Log) add(rx *radio.Receiver, at time.Time, pcm []int16, signal float64) {
+func (l *Log) add(rx *radio.Receiver, at time.Time, pcm []int16, signal, offset float64) {
 	c := rx.Status()
 	t := history.Transmission{ID: l.NextID(), At: at, Seconds: math.Round(float64(len(pcm))/dsp.AudioRate*10) / 10,
-		Receiver: c.ID, Name: c.Name, Group: c.Group, Freq: c.Freq, Signal: math.Round(signal), Audio: true}
+		Receiver: c.ID, Name: c.Name, Group: c.Group, Freq: c.Freq, Signal: math.Round(signal), Offset: int(offset), Audio: true}
 	want := c.Text && l.Wanted()
 	if want {
 		t.State = "pending"

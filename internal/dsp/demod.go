@@ -77,7 +77,8 @@ func (m Mode) Span(width float64) float64 {
 
 func (m Mode) Valid() bool { _, ok := widths[m]; return ok }
 
-// Voice turns channel samples into audio, with a squelch that compares the
+// Voice turns channel samples of every mode but AM, which has AMVoice, into
+// audio, with a squelch that compares the
 // channel with the noise around it rather than with a fixed level.
 type Voice struct {
 	mode     Mode
@@ -88,7 +89,6 @@ type Voice struct {
 	Squelch  float64 // dB above noise needed to open; <=0 keeps it open
 	open     bool
 	hang     int // ms left before closing
-	carrier  float64
 	prev     complex64
 	hp       [2]float64
 	agc      float64
@@ -99,14 +99,7 @@ type Voice struct {
 	fade     float32
 	deemph   float64
 
-	// Carrier tracking for AM: transmitters and receivers are both a little
-	// off frequency, and an off-centre signal loses a sideband in the filter.
-	corr   complex128 // running lag-one correlation; its angle is the offset
-	energy float64
-	last   complex64
-	offset float64 // hertz
-	osc    complex128
-	mixed  []complex64
+	mixed []complex64
 
 	// Sideband modes move the wanted band to zero, filter it there, and move
 	// it to where it should be heard.
@@ -121,7 +114,7 @@ const (
 )
 
 func NewVoice(mode Mode, width, squelch float64) *Voice {
-	v := &Voice{mode: mode, Squelch: squelch, agc: 1, osc: 1, delay: make([]float32, lookahead), down: 1, up: 1}
+	v := &Voice{mode: mode, Squelch: squelch, agc: 1, delay: make([]float32, lookahead), down: 1, up: 1}
 	rate, width := float64(mode.ChannelRate()), mode.Width(width)
 	taps := 63
 	if mode.sideband() {
@@ -173,9 +166,6 @@ func db(p float64) float64 { return 10 * math.Log10(math.Max(p, 1e-15)) }
 
 // Process takes one millisecond of samples and appends one of audio.
 func (v *Voice) Process(z []complex64, out []float32) ([]float32, bool) {
-	if v.mode == AM {
-		z = v.track(z)
-	}
 	if v.mode.sideband() {
 		v.mixed = spin(z, &v.down, v.downStep, v.mixed[:0])
 		z = v.mixed
@@ -219,17 +209,6 @@ func (v *Voice) Process(z []complex64, out []float32) ([]float32, bool) {
 		out = append(out, old*v.fade)
 	}
 	switch v.mode {
-	case AM:
-		for _, s := range z {
-			env := math.Hypot(float64(real(s)), float64(imag(s)))
-			// Dividing by the carrier makes loudness independent of signal strength.
-			k := 1.0 / 1300
-			if env > 2*v.carrier || env < v.carrier/4 {
-				k = 1.0 / 60 // a transmission just started or ended
-			}
-			v.carrier += (env - v.carrier) * k
-			push(env/math.Max(v.carrier, 1e-9) - 1)
-		}
 	case USB, LSB, CW:
 		for _, s := range z {
 			a := real(complex128(s) * v.up)
@@ -274,35 +253,6 @@ func (v *Voice) Process(z []complex64, out []float32) ([]float32, bool) {
 		}
 	}
 	return out, v.open || v.fade > 0.01
-}
-
-// Offset returns how far the last transmission was from the nominal frequency.
-func (v *Voice) Offset() float64 { return v.offset }
-
-// track measures the carrier's frequency error and mixes it away.
-func (v *Voice) track(z []complex64) []complex64 {
-	for _, s := range z {
-		d := mul(s, complex(real(v.last), -imag(v.last)))
-		v.corr += complex128(d)
-		v.energy += float64(real(s)*real(s) + imag(s)*imag(s))
-		v.last = s
-	}
-	// Noise alone is incoherent, so the estimate only moves during a signal.
-	if a := math.Hypot(real(v.corr), imag(v.corr)); a > 0.5*v.energy {
-		hz := math.Atan2(imag(v.corr), real(v.corr)) / (2 * math.Pi) * AudioRate
-		v.offset += (math.Max(-4000, math.Min(4000, hz)) - v.offset) * 0.1
-	}
-	v.corr *= 0.95 // about 20 ms of memory
-	v.energy *= 0.95
-	sn, c := math.Sincos(-2 * math.Pi * v.offset / AudioRate)
-	step := complex(c, sn)
-	v.mixed = v.mixed[:0]
-	for _, s := range z {
-		v.mixed = append(v.mixed, mul(s, complex64(v.osc)))
-		v.osc *= step
-	}
-	v.osc /= complex(math.Hypot(real(v.osc), imag(v.osc)), 0)
-	return v.mixed
 }
 
 func (v *Voice) gate() {
