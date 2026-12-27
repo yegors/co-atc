@@ -176,6 +176,6 @@ dialog form { display: grid; gap: 14px; } dialog footer { display: flex; gap: 8p
 
 /* assistant */
 #ask { position: absolute; left: 392px; bottom: 34px; width: min(420px, calc(100% - 850px)); min-width: 300px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; max-height: 50%; } .no-left #ask { left: 32px; }
-#ask-log { overflow: auto; padding: 12px 14px 4px; display: grid; gap: 10px; } #ask-log p { white-space: pre-wrap; } #ask-log .me { justify-self: end; background: var(--raised); padding: 6px 10px; border-radius: 8px; max-width: 85%; } #ask-log .bad { color: var(--bad); }
+#ask-log { overflow: auto; padding: 12px 14px 4px; display: grid; gap: 10px; } #ask-log p { white-space: pre-wrap; overflow-wrap: anywhere; } #ask-log:empty { display: none; } #ask-log .me { justify-self: end; background: var(--raised); padding: 6px 10px; border-radius: 8px; max-width: 85%; } #ask-log .bad { color: var(--bad); }
 #ask form { display: flex; gap: 4px; padding: 8px; } #ask input { flex: 1; } #talk.live { background: var(--bad); color: #250605; }
 @media (max-width: 900px) { #ask, .no-left #ask { left: 10px; right: 10px; bottom: calc(46% + 46px); width: auto; max-height: 34%; } .no-left.no-right #ask { bottom: 48px; } }

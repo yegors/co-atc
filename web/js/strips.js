@@ -26,7 +26,7 @@ function drawList() {
     for (const a of list) rows.push({ key: a.hex, a });
   }
   $('no-aircraft').hidden = rows.length > 0;
-  text($('no-aircraft'), query ? 'No aircraft match.' : state.status?.adsb.radio ? 'No aircraft in range right now.' : 'No radio is tuned to 1090 MHz. Turn one on under Radios.');
+  text($('no-aircraft'), query ? 'No aircraft match.' : state.status?.adsb.radio || state.status?.internet ? 'No aircraft in range right now.' : 'No radio is tuned to 1090 MHz. Turn one on under Radios.');
   sync($('strips'), rows, r => r.key, r => r.group ? groupRow(r) : strip(), (n, r) => {
     if (r.group) {
       n.setAttribute('aria-expanded', !folded.has(r.group));
@@ -103,7 +103,7 @@ function drawCard() {
   set('air', a.ias !== undefined ? `${Math.round(a.ias)} kt IAS${a.mach ? `, M${a.mach.toFixed(2)}` : ''}` : a.tas !== undefined ? `${Math.round(a.tas)} kt TAS` : null);
   set('dist', a.distance === undefined ? 'Position unknown' : `${a.distance.toFixed(1)} nm, ${angle(a.bearing)}`);
   set('squawk', a.squawk || null);
-  text($('c-foot'), `Heard ${ago(quiet(a))} ago, ${a.signal.toFixed(0)} dBFS. Address ${a.hex.toUpperCase()}${a.owner && a.owner !== a.airline ? `. Owner: ${a.owner}` : ''}`);
+  text($('c-foot'), `${a.source === 'internet' ? `Internet data, ${ago(quiet(a))} old.` : `Heard ${ago(quiet(a))} ago, ${a.signal.toFixed(0)} dBFS.`} Address ${a.hex.toUpperCase()}${a.owner && a.owner !== a.airline ? `. Owner: ${a.owner}` : ''}`);
 }
 
 function drawProfile() {

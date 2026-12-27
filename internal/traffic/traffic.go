@@ -258,6 +258,70 @@ func (t *Tracker) Handle(f modes.Frame, source string) {
 	}
 }
 
+// Report is an aircraft as described by another tracker. Nil is unknown.
+type Report struct {
+	Addr                          uint32
+	Callsign, Category, Squawk    string
+	Lat, Lon, GS, Track, IAS, TAS *float64
+	Mach, Heading, QNH            *float64
+	Alt, VRate, SelAlt            *int
+	OnGround                      *bool
+	Seen, PosAt                   time.Time
+}
+
+// Observe adds a report from the internet.
+func (t *Tracker) Observe(r Report) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a := t.targets[r.Addr]
+	if a == nil {
+		a = &target{addr: r.Addr, first: r.Seen, phase: "new", phaseSince: r.Seen, messages: 3}
+		a.frame, _ = ref.Lookup(r.Addr)
+		t.targets[r.Addr] = a
+	}
+	if r.Seen.Before(a.seen) {
+		return
+	}
+	at := r.Seen
+	a.seen, a.source, a.dirty = at, "internet", true
+	a.messages++
+	if r.Callsign != "" {
+		a.callsign.set(&r.Callsign, at)
+		l, _ := ref.AirlineOf(r.Callsign)
+		a.airline = l.Name
+	}
+	if r.Category != "" {
+		a.category = r.Category
+	}
+	if r.Squawk != "" {
+		a.squawk.set(&r.Squawk, at)
+	}
+	a.alt.set(r.Alt, at)
+	a.ground.set(r.OnGround, at)
+	a.gs.set(r.GS, at)
+	a.track.set(r.Track, at)
+	a.ias.set(r.IAS, at)
+	a.tas.set(r.TAS, at)
+	a.mach.set(r.Mach, at)
+	a.heading.set(r.Heading, at)
+	a.qnh.set(r.QNH, at)
+	a.vrate.set(r.VRate, at)
+	a.selAlt.set(r.SelAlt, at)
+	if r.Lat != nil && r.Lon != nil && r.PosAt.After(a.posAt) {
+		t.accept(a, *r.Lat, *r.Lon, r.PosAt)
+	}
+}
+
+// Clear forgets all aircraft, when the source changes.
+func (t *Tracker) Clear() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for addr := range t.targets {
+		t.gone = append(t.gone, Hex(addr))
+	}
+	t.targets = map[uint32]*target{}
+}
+
 func (a *target) altitude(v *int, at time.Time) {
 	if v == nil || *v < -1500 || *v > 60000 {
 		return

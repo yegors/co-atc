@@ -16,6 +16,7 @@ import (
 
 	"github.com/yegors/co-atc/internal/adsb"
 	"github.com/yegors/co-atc/internal/atc"
+	"github.com/yegors/co-atc/internal/cloud"
 	"github.com/yegors/co-atc/internal/comms"
 	"github.com/yegors/co-atc/internal/history"
 	"github.com/yegors/co-atc/internal/radio"
@@ -50,6 +51,7 @@ type App struct {
 	logic       *atc.Logic
 	runways     []atc.RunwayUse
 	speechError string
+	internet    bool // aircraft currently come from the internet
 	started     time.Time
 }
 
@@ -121,7 +123,7 @@ func (a *App) Start(ctx context.Context) error {
 			a.log.Warn("Beast output is off", "error", err) // another decoder may be running
 		}
 	}
-	for _, run := range []func(context.Context){a.ADSB.Run, a.Comms.Run, a.History.Run, a.Weather.Run, a.think, a.stream} {
+	for _, run := range []func(context.Context){a.ADSB.Run, a.Comms.Run, a.History.Run, a.Weather.Run, a.borrow, a.think, a.stream} {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); run(ctx) }()
 	}
@@ -286,6 +288,7 @@ type Status struct {
 	RangeNM     float64         `json:"range_nm"` // farthest aircraft now
 	ADSB        adsb.Status     `json:"adsb"`
 	Runways     []atc.RunwayUse `json:"runways"`
+	Internet    bool            `json:"internet"` // aircraft come from the internet, not from a radio
 	SpeechError string          `json:"speech_error,omitempty"`
 	OldKey      bool            `json:"old_key"` // an API key can be imported
 }
@@ -301,7 +304,7 @@ func (a *App) Status() Status {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s.Runways, s.SpeechError = a.runways, a.speechError
+	s.Runways, s.SpeechError, s.Internet = a.runways, a.speechError, a.internet
 	if a.settings.Speech.Key == "" {
 		_, err := os.Stat(a.oldConfig())
 		s.OldKey = err == nil
@@ -341,4 +344,37 @@ func (a *App) vocabulary(area ref.Area, t history.Transmission) string {
 		}
 	}
 	return " Frequency: " + area.Home.Name + " " + t.Name + ". Runways: " + strings.Join(rwy, ", ") + ". Airlines: " + strings.Join(lines, ", ") + "."
+}
+
+// borrow supplies aircraft from the internet, if allowed, for as long as no
+// radio receives them. The two are never mixed.
+func (a *App) borrow(ctx context.Context) {
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		a.mu.Lock()
+		home, was := a.area.Home, a.internet
+		use := a.settings.ADSB.Internet && home.Ident != "" && a.ADSB.Status().Radio == ""
+		a.internet = use
+		a.mu.Unlock()
+		if use != was {
+			a.Traffic.Clear()
+		}
+		if !use {
+			continue
+		}
+		list, err := cloud.Aircraft(ctx, home.Lat, home.Lon, 100)
+		if err != nil {
+			a.log.Warn("internet aircraft data", "error", err)
+			continue
+		}
+		for _, r := range list {
+			a.Traffic.Observe(r)
+		}
+	}
 }

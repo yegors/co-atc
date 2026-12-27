@@ -47,7 +47,9 @@ function draw() {
     section('Aircraft reception', 'Which radio decodes ADS-B on 1090 MHz.', 'adsb', [
       field('Radio', el('select', { name: 'radio' }, el('option', { value: '' }, 'Any that is tuned to 1090 MHz'), ...state.radios.map(r => el('option', { value: r.id, selected: r.id === s.adsb.radio }, r.label || r.name)))),
       field('Beast output port', el('input', { name: 'beast_port', type: 'number', min: 0, max: 65535, value: s.adsb.beast_port }), 'For programs that expect readsb or dump1090. Takes effect after a restart; 0 turns it off.'),
-    ], f => ({ radio: f.radio.value, beast_port: +f.beast_port.value })),
+      check('internet', s.adsb.internet, 'Without a 1090 MHz radio, use aircraft data from the internet'),
+      el('small', {}, 'From adsb.lol, a free volunteer network. Updates every 5 seconds, within 100 nm. Never mixed with your own reception.'),
+    ], f => ({ radio: f.radio.value, beast_port: +f.beast_port.value, internet: f.internet.checked })),
 
     section('Weather', 'Airport reports from aviationweather.gov, every ten minutes.', 'weather', [check('enabled', s.weather.enabled, 'Fetch weather')], f => ({ enabled: f.enabled.checked })),
 

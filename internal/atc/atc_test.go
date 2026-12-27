@@ -188,3 +188,18 @@ func TestMentioned(t *testing.T) {
 		}
 	}
 }
+
+// After a restart a departing aircraft must not take off a second time.
+func TestRestartDuringDeparture(t *testing.T) {
+	s := newSim(t)
+	s.l.Recall([]history.Event{{Kind: "takeoff", Runway: "23", Hex: "c01234", At: s.now.Add(-20 * time.Second)}})
+	for d, h := -1.5, 900.0; d > -5; d, h = d-.05, h+40 {
+		s.step("23", d, 569+h, 180, 2400, p(false), false)
+	}
+	if len(s.events) != 0 {
+		t.Error(s.kinds())
+	}
+	if u := s.l.Runways(s.now); len(u) != 1 || u[0].Departs != 1 {
+		t.Errorf("%+v", u)
+	}
+}

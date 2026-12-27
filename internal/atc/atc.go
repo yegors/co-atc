@@ -78,11 +78,12 @@ type Logic struct {
 	home    ref.Airport
 	flights map[string]*flight
 	uses    []use
+	past    map[string]time.Time // take-offs before the last restart
 	qnh     float64
 }
 
 func NewLogic(home ref.Airport) *Logic {
-	return &Logic{home: home, flights: map[string]*flight{}, qnh: 1013.25}
+	return &Logic{home: home, flights: map[string]*flight{}, past: map[string]time.Time{}, qnh: 1013.25}
 }
 
 // SetQNH corrects heights for the local pressure in hPa.
@@ -134,6 +135,9 @@ func (l *Logic) Update(list []traffic.Aircraft, now time.Time) (results []Result
 		f := l.flights[a.Hex]
 		if f == nil {
 			f = &flight{phase: New, since: now}
+			if at := l.past[a.Hex]; now.Sub(at) < 30*time.Minute {
+				f.tookOff = at
+			}
 			l.flights[a.Hex] = f
 		}
 		say := func(kind, runway, text string, inferred bool) {
@@ -418,6 +422,9 @@ func (l *Logic) Recall(events []history.Event) {
 	for _, e := range events {
 		if e.Runway != "" && (e.Kind == "landing" || e.Kind == "takeoff") {
 			l.uses = append(l.uses, use{e.Runway, e.Hex, e.Kind, e.At})
+		}
+		if e.Kind == "takeoff" && e.At.After(l.past[e.Hex]) {
+			l.past[e.Hex] = e.At
 		}
 	}
 }

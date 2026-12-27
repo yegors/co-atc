@@ -33,6 +33,7 @@ type Station struct {
 type ADSB struct {
 	Radio     string `json:"radio"`      // empty = any radio tuned to 1090 MHz
 	BeastPort int    `json:"beast_port"` // 0 = off; applied at start
+	Internet  bool   `json:"internet"`   // use a public network while no radio receives 1090 MHz
 }
 
 type Weather struct {

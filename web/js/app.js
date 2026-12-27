@@ -37,13 +37,13 @@ function bar() {
   const problems = [];
   if (!state.online) problems.push('Reconnecting…');
   else if (s) {
-    if (!s.adsb.radio) problems.push('No ADS-B radio');
+    if (!s.adsb.radio && !s.internet) problems.push('No ADS-B radio');
     for (const r of state.radios) if (r.enabled && r.health.state !== 'running' && r.health.state !== 'starting') problems.push(`${r.label || r.name}: ${r.health.state === 'missing' ? 'not connected' : r.health.error || r.health.state}`);
     if (s.speech_error) problems.push('Transcription paused');
   }
   const h = $('health');
   h.classList.toggle('bad', problems.length > 0);
-  text(h.lastChild, problems[0] || `${s?.positions ?? 0} aircraft`);
+  text(h.lastChild, problems[0] || `${s?.positions ?? 0} aircraft${s?.internet ? ' (internet)' : ''}`);
   h.title = problems.join('\n') || (s ? `${s.adsb.rate} messages a second, farthest aircraft ${s.range_nm} nm` : '');
 }
 
@@ -64,11 +64,11 @@ for (const side of ['left', 'right']) {
     document.body.classList.toggle(`no-${side}`, !open);
     b.replaceChildren(icon(open === (side === 'left') ? 'left' : 'right'));
     b.setAttribute('aria-expanded', open);
-    store(key, open);
+    if (!narrow.matches) store(key, open);
     if (open && narrow.matches) folds[side === 'left' ? 'right' : 'left']?.(false);
   };
   folds[side] = set;
-  set(store(key) ?? !(narrow.matches && side === 'left'));
+  set(narrow.matches ? side === 'right' : store(key) ?? true);
   b.onclick = () => set(document.body.classList.contains(`no-${side}`));
 }
 
@@ -78,7 +78,7 @@ addEventListener('keydown', e => {
   if (e.key === '/' && document.body.dataset.view === 'airspace') { e.preventDefault(); $('search').focus(); }
 });
 
-narrow.onchange = () => narrow.matches && folds.left(false);
+narrow.onchange = () => { folds.left(!narrow.matches && (store('panel-left') ?? true)); folds.right(narrow.matches || (store('panel-right') ?? true)); };
 on('weather', weather);
 on('area', a => { text($('station'), a.home.ident ? a.home.iata || a.home.ident : ''); $('station').title = a.home.name || ''; $('welcome').hidden = !!a.home.ident; });
 airspace.start();
