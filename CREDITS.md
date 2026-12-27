@@ -8,9 +8,13 @@ All code here is our own. These projects were studied for how the hardware behav
 | [stream1090](https://github.com/mgrone/stream1090) | GPL-3.0 | judging messages by parity rather than preamble shape |
 | [RTLSDR-Airband](https://github.com/rtl-airband/RTLSDR-Airband) | GPL-2.0 | many channels from one FFT; squelch behaviour |
 | [librtlsdr](https://gitea.osmocom.org/sdr/rtl-sdr) | GPL-2.0 | RTL2832U and R820T registers |
+| [dumpvdl2](https://github.com/szpajder/dumpvdl2), [vdlm2dec](https://github.com/TLeconte/vdlm2dec) | GPL-3.0, GPL-2.0 | how VDL mode 2 bursts look on the air; layers of the messages |
+| [redsea](https://github.com/windytan/redsea) | MIT | handling of RDS block errors |
 | [libhackrf](https://github.com/greatscottgadgets/hackrf), [libairspy](https://github.com/airspy/airspyone_host) | BSD-style | device commands |
 
 **Specifications:** J. Sun, [The 1090 Megahertz Riddle](https://mode-s.org/1090mhz/); ICAO Annex 10 Volume IV; [Mapbox Vector Tile 2.1](https://github.com/mapbox/vector-tile-spec).
+
+**Papers:** Y. Ephraim and D. Malah, speech enhancement by log-spectral amplitude (1985); R. Martin, noise estimation by minimum statistics (2001); I. Cohen, improved minima controlled recursive averaging (2003).
 
 **Data built in:** aircraft register from [tar1090-db](https://github.com/wiedehopf/tar1090-db); airports, runways, frequencies and navaids from [OurAirports](https://ourairports.com/data/) (public domain); magnetic variation from the [World Magnetic Model 2025](https://www.ncei.noaa.gov/products/world-magnetic-model) (NOAA, public domain); airlines from [OpenFlights](https://openflights.org/data) (ODbL).
 

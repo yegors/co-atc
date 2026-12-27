@@ -9,9 +9,13 @@ A self-contained station for watching and listening to the airspace around an ai
 - **Transcription (optional):** through OpenAI or any compatible local server. Only speech is sent. Aircraft named in the text are linked to the map.
 - **Assistant (optional):** ask about the traffic by text or voice.
 - **Scope:** target table with phase filters, arrival sequence with spacing, cockpit instruments for the selected aircraft, predicted path, conflict warnings, measuring, winds measured by aircraft, and replay of the last 7 days. FAA charts, satellite, rain radar and airspace as layers. Press `?` for the keys.
-- **Receiver console:** every radio is a receiver of its own, with its own dial, mode (AM, NFM, WFM, USB, LSB, CW), filter, squelch and step, and they can all play at once. Zoomable spectrum and waterfall, close-up of the channel, seek, recording, and a mixer for the channels.
+- **Clear voices:** several radios that hear the same channel are added up in phase. Automatic squelch, noise reduction and levelling. Autopilot points the radios where they are most useful.
+- **Signals made visible:** who speaks when, with a colour for each transmitter; position messages taken apart bit by bit, in plain words; text messages between aircraft and ground (VDL mode 2); names and songs of FM stations; bearings from radio beacons.
+- **Explorer:** a dial for anything the radios reach, with spectrum and waterfall. Simple at first; *Expert* shows mode, filter, squelch, step and display controls. It borrows a radio and gives it back.
 
-![Receiver console](docs/radios.png)
+![Conversations](docs/radios.png)
+![A position message taken apart](docs/message.png)
+![Aircraft texts](docs/texts.png)
 
 - **For other programs:** raw samples with exact start times and no hidden gaps, recordings, winds aloft, audio, spectrum, aircraft and events over the LAN, plus rtl_tcp and Beast. See [docs/radio_api.md](docs/radio_api.md).
 
@@ -39,7 +43,7 @@ go build -o bin/co-atc ./cmd/co-atc
 
 1. **Setup:** enter the airport's ICAO code.
 2. **Radios:** turn on the radio with the 1090 MHz antenna and tune it to 1090 MHz with a 2.4 MHz span. Aircraft appear within seconds.
-3. **Radios:** tune another radio to the airband and save channels.
+3. **Radios:** switch on *Autopilot* for the others and add channels. They tune themselves.
 
 The user running it needs access to the USB devices, normally through a udev rule. [deploy/co-atc.service](deploy/co-atc.service) is an example systemd unit.
 

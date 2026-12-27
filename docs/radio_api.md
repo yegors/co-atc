@@ -83,13 +83,14 @@ curl -X DELETE http://radio02:8000/api/radios/airspy/reservation -d '{"who":"wea
 
 - While reserved, only the same `who` can retune or release it; others get status 409. When it ends, the radio returns to its previous settings.
 - `PATCH` accepts `enabled`, `freq`, `rate`, `gains` (`{"lna":8}`), `ppm`, `label`, `antenna`, `tcp_port`, and `vfo`: `{freq, mode, width, squelch, step}`, the dial the web console remembers for this radio. Setting `vfo` changes nothing on the radio itself.
+- `auto` puts a radio on autopilot: co-atc places it where it helps most and lowers the gain on overload (`health.gain_cut`, in percent). Setting `freq` turns it off, unless `"auto":true` is in the same request. A reserved radio is never moved.
 - `GET /api/radios` lists each radio's limits (`caps`), settings and health. `missing` above 0 means the USB bus is losing samples.
 - There is no transmit function, and antenna power (bias tee) is always off.
 
 ## Receivers and audio
 
 - `GET /api/receivers`: all channels with signal, noise, `open`, `last_heard`.
-- `POST /api/receivers` `{"name":"Guard","freq":121500000,"mode":"am","squelch":6,"group":"Tower"}`; also `PUT` and `DELETE /api/receivers/{id}`. Modes: `am`, `nfm`, `wfm`, `usb`, `lsb`, `cw`. `width` is the filter in hertz, 0 for the usual one. `radio` ties it to one radio. Add `"temp":true` for one that vanishes when nobody listens.
+- `POST /api/receivers` `{"name":"Guard","freq":121500000,"mode":"am","squelch":-1,"group":"Tower"}`; also `PUT` and `DELETE /api/receivers/{id}`. Modes: `am`, `nfm`, `wfm`, `usb`, `lsb`, `cw`. `width` is the filter in hertz, 0 for the usual one. `squelch` is in dB above noise; 0 is always open, −1 automatic (recommended for `am`). `clean` is the noise reduction: `off`, `light`, `normal`, `strong`. `radio` ties it to one radio; without it, `am` channels use all radios that hear them, listed in `antennas` with `snr` and `share`. Add `"temp":true` for one that vanishes when nobody listens.
 - `GET /api/audio.wav?rx=1,2` or `?group=Tower`: continuous 16 kHz WAV for VLC, ffmpeg or a transcriber.
 - `WS /api/audio`: send `{"listen":[1,2]}`; receive a `uint32` receiver id plus 20 ms of 16-bit PCM, only while someone is speaking. 320 samples (16 kHz), or 960 (48 kHz) in mode `wfm`: rate = samples × 50.
 
@@ -123,8 +124,25 @@ curl 'http://radio02:8000/api/messages?format=jsonl'         # last 10 minutes: 
 
 ## Transmissions
 
-- `GET /api/transmissions?limit=&before=&q=`: who spoke when, on which channel, with `text` and linked `aircraft` if transcribed.
+- `GET /api/transmissions?limit=&before=&q=`: who spoke when, on which channel, with `text` and linked `aircraft` if transcribed. `offset` is how far the carrier was off, in hertz: about constant for one transmitter, 0 if unknown. `shape` is the loudness every 0.1 s, base64 bytes.
 - `GET /api/transmissions/{id}/audio`: WAV, while `audio` is true (roughly the last 50 minutes of speech).
+
+## Aircraft texts (VDL mode 2)
+
+- `GET /api/datalink?hex=&limit=`: `{enabled, channels, list}`, newest first, since the last restart. Each entry is one transmission: `freq`, `radio`, `snr`, `offset`, `length` (ms), `fixed` (repaired bytes), `symbols` (i, q pairs, 100 = 1.0, up to 300 symbols), and `texts` with `title`, `text`, `hex`, `reg`, `flight`, `down` (true: from aircraft to ground).
+- Channels are only read while a radio covers 136.65 to 136.975 MHz. Autopilot does that when it can.
+
+## Signals taken apart
+
+`WS /api/decode?kind=…` sends JSON:
+
+| `kind` | Parameters | Sends |
+|---|---|---|
+| `adsb` | `hex`, optional | Mode S messages with `wave` (strength at 2.4 million values a second, base64 bytes, starting 5 before the message), `data` in hex, `says`, and `parts`: `from`, `bits`, `group`, `name`, `value`, `plain` |
+| `fm` | `freq` | four times a second: `pi`, `call`, `name`, `text`, `genre`, `stereo`, `mpx` (spectrum of the multiplex, 0 to 80 kHz) |
+| `beacon` | `freq` | four times a second: `kind` (`vor`, `ils`), `radial`, `ddm`, `ident`, `signal`. No `radial` until it is certain |
+
+`fm` and `beacon` need a radio that covers the frequency; reserve and tune one first.
 
 ## History
 
@@ -143,6 +161,8 @@ Kept for 7 days.
 | `event`, `runways` | as they happen |
 | `transmission` | when it ends, and again when its text arrives (same `id`) |
 | `receiver` | a channel opens or closes |
+| `voices` | 10 times a second while anyone speaks: `id`, `loud`, `snr`, `offset`, `antennas` |
+| `datalink` | an aircraft text was received |
 | `receivers`, `radios` | 4 times a second, once a second |
 | `status`, `weather`, `area`, `settings` | on change; `status` every 2 s |
 
@@ -150,4 +170,4 @@ Kept for 7 days.
 
 ## Settings
 
-`GET /api/settings`; `PATCH /api/settings/{station|adsb|weather|speech|assistant}` with only the fields to change. Applied at once. Keys can be set but are never returned.
+`GET /api/settings`; `PATCH /api/settings/{station|adsb|datalink|weather|speech|assistant}` with only the fields to change. Applied at once. Keys can be set but are never returned.

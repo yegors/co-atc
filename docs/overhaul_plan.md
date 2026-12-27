@@ -212,7 +212,7 @@ Sources: [readsb](https://github.com/wiedehopf/readsb), [stream1090](https://git
 
 Learned on the way:
 
-- The HackRF silently loses 1.2% of samples at 18 MS/s when the 1090 dongle shares its USB bus. 17.28 MS/s is clean. Such losses are now measured and shown.
+- The HackRF silently loses 1.2% of samples at 18 MS/s when the 1090 dongle shares its USB bus. 17.28 MS/s looked clean (it was not, see 2026-12-27). Such losses are now measured and shown.
 - The HackRF's clock is about 22.5 ppm off, 3 kHz at airband. That is corrected per radio, and each AM transmission is tracked.
 
 **2026-12-26, later: whole system running, old program removed from the branch**
@@ -233,8 +233,18 @@ Learned on the way:
 **2026-12-27: requests from the True Horizon project**
 
 - IQ streams that admit their gaps, with start times; recordings; 24 h of raw messages; ages and quality of aircraft values; navaid outages; winds aloft.
-- **Measured:** blocks from all three radios arrive within 0.3 ms of a steady clock, which gives start times to about 0.5 ms relative, and reveals samples the HackRF skips at 18 and 20 MS/s. None are skipped at 17.28.
+- **Measured:** blocks from all three radios arrive within 0.3 ms of a steady clock, which gives start times to about 0.5 ms relative, and reveals samples the HackRF skips at 18 and 20 MS/s. At 17.28 none showed up in this measurement, which turned out to be wrong: see the next entry.
 - **HackRF gain**, against LNA 40 / VGA 34: 10 and 20 dB less gives the same signal-to-noise on steady signals within 1 dB; 30 dB less costs about 1 dB.
 - **Not seen on the air here:** TIS-B and ADS-R; those are covered by tests only.
+
+**2026-12-27, later: better reception, decoded signals, new radio room**
+
+- **The HackRF was losing samples unnoticed.** Above about 16.4 MS/s its firmware drops exactly 16 or 32 samples, some 45 times a second at 17.28 MS/s. Each gap makes every signal jump in phase. At 16.384 MS/s and below there are none, and a false signal at 120 MHz went from 54 to 69 dB below the real one. The driver no longer offers higher rates. The clock correction is now 24.1 ppm, measured against the Airspy.
+- **Voice:** AM detection locked to the carrier, both antennas added in phase, automatic squelch, noise reduction and levelling. Seen live: 19.6 and 22.5 dB on single antennas, 24.0 dB together.
+- **Autopilot** places radios where they are most useful together, learns per channel which one hears better, and turns the gain down on overload. Tuning by hand or a reservation overrides it.
+- **Decoded:** aircraft texts (VDL mode 2, 14 channels; 19 of the 20 transmissions in the test recording), FM station names and songs (RDS, six stations), bit-by-bit explanations of Mode S messages.
+- **Beacons (VOR, ILS)** are read correctly in synthetic tests. No real beacon here was strong enough for a bearing yet.
+- **Speakers** are told apart by how far their transmitter is off frequency. That is a strong hint, not proof of identity.
+- **Interface:** Radios is one ribbon of the spectrum with a view for each kind of signal. Exploring borrows a radio by reservation and returns it.
 
 **Not done:** runs of 24 hours and 7 days; recovery from unplugging a radio; comparison with `rtl_airband` on the same recording; the assistant and transcription against the real OpenAI service; internet audio streams; Prometheus metrics and an OpenAPI description.
