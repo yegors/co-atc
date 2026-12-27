@@ -37,6 +37,37 @@ type Receiver struct {
 	// Prefer names the radio to use if several could. Handle gets every message.
 	Prefer func() string
 	Handle func(f modes.Frame, source string)
+
+	samples map[chan Sample]uint32
+}
+
+// Sample is a message together with the signal that carried it.
+type Sample struct {
+	modes.Frame
+	Wave []float32
+}
+
+// Samples offers messages with their signals, of one aircraft or, if addr is
+// 0, of all. Whatever the client has no time for is skipped.
+func (r *Receiver) Samples(addr uint32) (<-chan Sample, func()) {
+	ch := make(chan Sample, 8)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.samples == nil {
+		r.samples = map[chan Sample]uint32{}
+	}
+	r.samples[ch] = addr
+	return ch, func() { r.mu.Lock(); delete(r.samples, ch); r.mu.Unlock() }
+}
+
+func (r *Receiver) sample(d *modes.Demod, f modes.Frame) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for ch, addr := range r.samples {
+		if (addr == 0 || addr == f.Addr) && len(ch) < cap(ch) {
+			ch <- Sample{f, d.Wave(f)}
+		}
+	}
 }
 
 func New(m *radio.Manager, log *slog.Logger) *Receiver {
@@ -99,6 +130,7 @@ func (r *Receiver) Run(ctx context.Context) {
 			d.Process(b.iq, b.at, func(f modes.Frame) {
 				r.Handle(f, src)
 				r.forward(f)
+				r.sample(d, f)
 			})
 			pool.Put(b.iq) //nolint:staticcheck // a slice header is small
 		case now := <-tick.C:

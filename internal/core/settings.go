@@ -23,6 +23,12 @@ type Settings struct {
 	Speech     Speech     `json:"speech"`
 	Assistant  Assistant  `json:"assistant"`
 	Recordings Recordings `json:"recordings"`
+	Datalink   Datalink   `json:"datalink"`
+}
+
+// Datalink is the reading of text messages between aircraft and ground.
+type Datalink struct {
+	Enabled bool `json:"enabled"`
 }
 
 // Recordings limits raw recordings made on this machine.
@@ -77,6 +83,7 @@ func defaults() Settings {
 			Prompt: "Air traffic control radio. Transcribe exactly what is said, with standard phraseology. Write [unclear] for words that cannot be made out."},
 		Assistant:  Assistant{Model: "gpt-realtime", Voice: "ash"},
 		Recordings: Recordings{MaxGB: 50},
+		Datalink:   Datalink{Enabled: true},
 	}
 }
 
@@ -94,11 +101,13 @@ func (s *Settings) section(name string) any {
 		return &s.Assistant
 	case "recordings":
 		return &s.Recordings
+	case "datalink":
+		return &s.Datalink
 	}
 	return nil
 }
 
-var sections = []string{"station", "adsb", "weather", "speech", "assistant", "recordings"}
+var sections = []string{"station", "adsb", "weather", "speech", "assistant", "recordings", "datalink"}
 
 func (a *App) loadSettings() error {
 	a.settings = defaults()

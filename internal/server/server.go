@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -82,6 +83,7 @@ func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /api/audio", s.audio)
 	mux.HandleFunc("GET /api/audio.wav", s.wav)
 	mux.HandleFunc("GET /api/live", s.live)
+	mux.HandleFunc("GET /api/decode", s.meaning)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { reply(w, nil, radio.ErrNotFound) })
 	mux.Handle("/", noCache(http.FileServerFS(web)))
 	return cors(compress(mux))
@@ -366,6 +368,46 @@ func (s *Server) spectrum(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// meaning streams what a signal means, as JSON, until the client leaves.
+func (s *Server) meaning(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	freq, _ := strconv.ParseFloat(q.Get("freq"), 64)
+	addr, _ := strconv.ParseUint(q.Get("hex"), 16, 32)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	c, gone := s.socket(w, r, nil)
+	if c == nil {
+		return
+	}
+	defer c.Close()
+	out := make(chan any, 8)
+	failed := make(chan error, 1)
+	go func() {
+		failed <- s.app.Decode(ctx, q.Get("kind"), uint64(freq), uint32(addr), func(v any) {
+			select {
+			case out <- v:
+			default:
+			}
+		})
+	}()
+	for {
+		select {
+		case <-gone:
+			return
+		case err := <-failed:
+			if err != nil {
+				_ = c.WriteJSON(map[string]string{"error": err.Error()})
+			}
+			return
+		case v := <-out:
+			_ = c.SetWriteDeadline(time.Now().Add(writeWait))
+			if c.WriteJSON(v) != nil {
+				return
+			}
+		}
+	}
+}
+
 const writeWait = 5 * time.Second
 
 func write(c *websocket.Conn, kind int, b []byte) error {
@@ -431,6 +473,19 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publishStatus() {
+	go func() { // who is speaking, ten times a second
+		some := false
+		for {
+			if s.hub.watched() {
+				v := s.radios.Voices()
+				if len(v) > 0 || some {
+					s.hub.publish("voices", v)
+				}
+				some = len(v) > 0
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
 	for i := 0; ; i++ {
 		if s.hub.watched() {
 			s.hub.publish("receivers", s.radios.Receivers())

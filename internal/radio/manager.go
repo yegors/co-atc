@@ -39,6 +39,10 @@ type Manager struct {
 
 	// OnReceiver is called when a receiver opens, closes or changes source.
 	OnReceiver func(ReceiverStatus)
+	// Wants lists what else is worth receiving, for radios on autopilot.
+	Wants   func() []Want
+	moveKey string // the move being considered
+	moveAge int    // seconds
 }
 
 func NewManager(st *store.Store, log *slog.Logger) *Manager {
@@ -81,6 +85,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			}
 			m.housekeeping()
 			m.plan()
+			m.arrange()
 			select {
 			case <-ctx.Done():
 				return

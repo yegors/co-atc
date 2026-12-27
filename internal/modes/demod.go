@@ -94,6 +94,18 @@ func (d *Demod) Process(iq []complex64, now time.Time, emit func(Frame)) {
 	d.base += uint64(next)
 }
 
+// Wave returns the strength of the signal over the length of a message, 2.4
+// million values a second from 2 µs before the first pulse, and the sample it
+// starts at. It works only inside emit, for the message just given.
+func (d *Demod) Wave(f Frame) []float32 {
+	from := int(f.Sample-d.base) - 5
+	to := from + 5 + (preambleUnits+len(f.Data)*8*unitsPerBit)/unitsPerSample + 5
+	if from < 0 || to > len(d.mag) {
+		return nil
+	}
+	return slices.Clone(d.mag[from:to])
+}
+
 // area integrates the signal from the start of the buffer to unit u.
 func (d *Demod) area(u int) float64 {
 	i := u / unitsPerSample

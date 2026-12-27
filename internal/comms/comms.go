@@ -148,7 +148,7 @@ func (l *Log) follow(ctx context.Context, rx *radio.Receiver) {
 func (l *Log) add(rx *radio.Receiver, at time.Time, pcm []int16, signal, offset float64) {
 	c := rx.Status()
 	t := history.Transmission{ID: l.NextID(), At: at, Seconds: math.Round(float64(len(pcm))/dsp.AudioRate*10) / 10,
-		Receiver: c.ID, Name: c.Name, Group: c.Group, Freq: c.Freq, Signal: math.Round(signal), Offset: int(offset), Audio: true}
+		Receiver: c.ID, Name: c.Name, Group: c.Group, Freq: c.Freq, Signal: math.Round(signal), Offset: int(offset), Shape: shape(pcm), Audio: true}
 	want := c.Text && l.Wanted()
 	if want {
 		t.State = "pending"
@@ -173,6 +173,17 @@ func (l *Log) add(rx *radio.Receiver, at time.Time, pcm []int16, signal, offset 
 			l.Changed(t)
 		}
 	}
+}
+
+// shape is the outline of the sound for drawing: the loudness of every tenth
+// of a second. 255 is as loud as it gets.
+func shape(pcm []int16) []byte {
+	const n = dsp.AudioRate / 10
+	out := make([]byte, 0, len(pcm)/n)
+	for ; len(pcm) >= n; pcm = pcm[n:] {
+		out = append(out, radio.Loudness(pcm[:n]))
+	}
+	return out
 }
 
 // HasSound reports whether a transmission can still be replayed.

@@ -31,6 +31,7 @@ type Config struct {
 	Antenna string         `json:"antenna"`  // what is connected; shown to users
 	TCPPort int            `json:"tcp_port"` // rtl_tcp compatible server, 0 = off
 	VFO     *VFO           `json:"vfo,omitempty"`
+	Auto    bool           `json:"auto"` // co-atc chooses the frequency and guards against overload
 }
 
 // VFO is how a radio was last used for listening. Each radio remembers its
@@ -56,6 +57,7 @@ type Health struct {
 	Level       float64   `json:"level"`    // dBFS
 	Clipping    float64   `json:"clipping"` // fraction of samples at full scale
 	Load        float64   `json:"load"`     // fraction of one CPU core
+	GainCut     int       `json:"gain_cut"` // percent of the gain held back because signals were too strong
 }
 
 // Radio owns one SDR.
@@ -63,15 +65,16 @@ type Radio struct {
 	ID  string
 	log *slog.Logger
 
-	mu      sync.Mutex // guards the fields below and all device setters
-	info    sdr.Info
-	caps    sdr.Caps
-	cfg     Config
-	dev     sdr.Device
-	health  Health
-	restart context.CancelFunc // ends the current stream so settings apply
-	hold    Reservation
-	saved   *Config // what to return to when the reservation ends
+	mu                  sync.Mutex // guards the fields below and all device setters
+	info                sdr.Info
+	caps                sdr.Caps
+	cfg                 Config
+	dev                 sdr.Device
+	cut, quiet, cutWait int // overload protection, see tameGain
+	health              Health
+	restart             context.CancelFunc // ends the current stream so settings apply
+	hold                Reservation
+	saved               *Config // what to return to when the reservation ends
 
 	taps   sync.Mutex // guards consumers; held while a block is processed
 	raw    map[*rawTap]struct{}
@@ -198,13 +201,14 @@ func (r *Radio) stream(ctx context.Context) error {
 	r.normalize(&r.cfg)
 	cfg := r.cfg
 	r.dev = dev
+	r.cut, r.quiet, r.cutWait, r.health.GainCut = 0, 0, 0, 0
 	err = dev.SetRate(cfg.Rate)
 	if err == nil {
 		err = dev.SetFreq(cfg.hardwareFreq())
 	}
 	for _, g := range r.caps.Gains {
 		if err == nil {
-			err = dev.SetGain(g.Name, cfg.Gains[g.Name])
+			err = dev.SetGain(g.Name, cfg.Gains[g.Name]) // in full: overload is measured anew
 		}
 	}
 	r.mu.Unlock()
@@ -402,13 +406,14 @@ type Change struct {
 	Antenna *string        `json:"antenna"`
 	TCPPort *int           `json:"tcp_port"`
 	VFO     *VFO           `json:"vfo"`
+	Auto    *bool          `json:"auto"`
 	Who     string         `json:"who"` // must match the reservation, if any
 }
 
 func (r *Radio) apply(c Change) (Config, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil
+	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil
 	if touches && r.hold.active() && r.hold.Who != c.Who {
 		return r.cfg, &ReservedError{r.hold}
 	}
@@ -422,6 +427,12 @@ func (r *Radio) apply(c Change) (Config, error) {
 	}
 	if c.Rate != nil {
 		next.Rate = *c.Rate
+	}
+	if c.Freq != nil || c.Rate != nil { // whoever tunes by hand wants it to stay there
+		next.Auto = false
+	}
+	if c.Auto != nil {
+		next.Auto = *c.Auto
 	}
 	if c.PPM != nil {
 		if !(math.Abs(*c.PPM) <= 200) {
@@ -439,7 +450,7 @@ func (r *Radio) apply(c Change) (Config, error) {
 		next.TCPPort = *c.TCPPort
 	}
 	if c.VFO != nil {
-		if !c.VFO.Mode.Valid() || c.VFO.Freq > 6e9 || !(c.VFO.Squelch >= 0 && c.VFO.Squelch <= 60) || !(c.VFO.Width >= 0 && c.VFO.Width < 1e6) {
+		if !c.VFO.Mode.Valid() || c.VFO.Freq > 6e9 || !(c.VFO.Squelch >= 0 && c.VFO.Squelch <= 60 || c.VFO.Squelch == dsp.Auto) || !(c.VFO.Width >= 0 && c.VFO.Width < 1e6) {
 			return r.cfg, errors.New("vfo needs freq in hertz, a known mode, and squelch 0-60 dB")
 		}
 		next.VFO = c.VFO
@@ -481,9 +492,13 @@ func (r *Radio) adopt(next Config) error {
 	if r.dev == nil {
 		return nil
 	}
+	if !next.Auto && r.cut > 0 {
+		r.cut, r.health.GainCut = 0, 0
+		old.Gains = nil
+	}
 	for name, v := range next.Gains {
 		if old.Gains[name] != v {
-			if err := r.dev.SetGain(name, v); err != nil {
+			if err := r.dev.SetGain(name, r.trimmed(name, v)); err != nil {
 				return err
 			}
 		}

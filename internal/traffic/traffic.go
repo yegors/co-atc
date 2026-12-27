@@ -611,6 +611,17 @@ func (t *Tracker) all(aged bool) []Aircraft {
 	return out
 }
 
+// Look returns an aircraft without its path.
+func (t *Tracker) Look(addr uint32) (Aircraft, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a, ok := t.targets[addr]
+	if !ok {
+		return Aircraft{}, false
+	}
+	return t.snapshot(a, time.Now()), true
+}
+
 // Get returns one aircraft and its track.
 func (t *Tracker) Get(addr uint32) (Aircraft, []Point, bool) {
 	t.mu.Lock()

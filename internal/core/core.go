@@ -58,6 +58,7 @@ type App struct {
 	speechError string
 	internet    bool // aircraft currently come from the internet
 	started     time.Time
+	data        datalog
 }
 
 // Open prepares everything stored in dir. Nothing runs until Start.
@@ -86,11 +87,13 @@ func Open(dir string, log *slog.Logger) (*App, error) {
 			log.Error("station", "error", err)
 		}
 	}
+	a.data.on, a.data.seen = map[uint64]string{}, map[uint64]int{}
 	a.connect()
 	return a, nil
 }
 
 func (a *App) connect() {
+	a.Radios.Wants = a.wants
 	a.Traffic.OnPoint = a.History.AddPoint
 	a.ADSB.Prefer = func() string { a.mu.Lock(); defer a.mu.Unlock(); return a.settings.ADSB.Radio }
 	a.ADSB.Handle = func(f modes.Frame, source string) {
@@ -140,7 +143,7 @@ func (a *App) Start(ctx context.Context) error {
 			a.log.Warn("Beast output is off", "error", err) // another decoder may be running
 		}
 	}
-	for _, run := range []func(context.Context){a.ADSB.Run, a.Messages.Run, a.Comms.Run, a.History.Run, a.Weather.Run, a.borrow, a.think, a.stream} {
+	for _, run := range []func(context.Context){a.ADSB.Run, a.Messages.Run, a.Comms.Run, a.History.Run, a.Weather.Run, a.borrow, a.think, a.stream, a.datalink} {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); run(ctx) }()
 	}

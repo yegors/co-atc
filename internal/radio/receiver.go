@@ -137,7 +137,7 @@ type Receiver struct {
 	anyOpen  bool
 	wasOpen  bool
 	lastOpen time.Time
-	peak     float64
+	loud     float64 // since Voices last asked
 	subs     map[chan Audio]struct{}
 	onSwitch func(ReceiverStatus)
 	idle     time.Time // when the last listener left
@@ -344,6 +344,13 @@ func (rx *Receiver) samples(z []complex64, at time.Time) {
 			}
 		}
 	}
+	if rx.anyOpen {
+		e := 0.0
+		for _, v := range rx.pcm[:frame] {
+			e += float64(v) * float64(v)
+		}
+		rx.loud = max(rx.loud, math.Sqrt(e/float64(frame)))
+	}
 	rx.pcm = append(rx.pcm[:0], rx.pcm[frame:]...)
 	if rx.anyOpen {
 		rx.lastOpen = time.Now()
@@ -354,6 +361,45 @@ func (rx *Receiver) samples(z []complex64, at time.Time) {
 	if changed {
 		rx.onSwitch(rx.Status())
 	}
+}
+
+// Loudness of some speech on a scale people would agree with: 0 is silence,
+// 255 as loud as it gets.
+func Loudness(pcm []int16) byte {
+	e := 0.0
+	for _, v := range pcm {
+		e += float64(v) * float64(v) / 32768 / 32768
+	}
+	return loudness(math.Sqrt(e / float64(max(1, len(pcm)))))
+}
+
+func loudness(rms float64) byte {
+	return byte(max(0, min(255, (20*math.Log10(rms+1e-9)+46)*255/40)))
+}
+
+// Voice is one channel somebody speaks on right now.
+type Voice struct {
+	ID       int       `json:"id"`
+	Loud     byte      `json:"loud"`
+	SNR      float64   `json:"snr"`
+	Offset   float64   `json:"offset"`
+	Antennas []Antenna `json:"antennas,omitempty"`
+}
+
+// Voices returns the open receivers with the loudness since the last call.
+func (m *Manager) Voices() []Voice {
+	out := []Voice{}
+	for _, rx := range m.allReceivers() {
+		rx.mu.Lock()
+		open, loud := rx.wasOpen, rx.loud
+		rx.loud = 0
+		rx.mu.Unlock()
+		if open {
+			s := rx.Status()
+			out = append(out, Voice{s.ID, loudness(loud), math.Round((s.Signal-s.Noise)*10) / 10, s.Offset, s.Antennas})
+		}
+	}
+	return out
 }
 
 // Listen subscribes to the audio. Frames arrive every 20 ms while the
