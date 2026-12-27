@@ -4,10 +4,12 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/yegors/co-atc/assets"
 )
@@ -130,6 +132,20 @@ type Navaid struct {
 	KHz   float64 `json:"khz"`
 	Lat   float64 `json:"lat"`
 	Lon   float64 `json:"lon"`
+	// Outages are filled in from notices, where those are available.
+	Outages []Outage `json:"outages,omitempty"`
+}
+
+// Outage is a notice that a navaid is out of service.
+type Outage struct {
+	NOTAM     string    `json:"notam"`
+	Part      string    `json:"part"` // what is out: a VOR-DME may still have its DME
+	From      time.Time `json:"from,omitzero"`
+	To        time.Time `json:"to,omitzero"`
+	Estimated bool      `json:"estimated,omitempty"` // the end is a guess; it lasts until a new notice
+	Permanent bool      `json:"permanent,omitempty"`
+	Active    bool      `json:"active"` // now
+	Text      string    `json:"text"`
 }
 
 // table reads a CSV file with a header row.
@@ -167,6 +183,9 @@ type Area struct {
 	Navaids []Navaid  `json:"navaids"`
 	// Declination is the angle from true to magnetic north, east positive.
 	Declination float64 `json:"declination"`
+	// NOTAMsAt is when the notices behind the navaids' outages were read;
+	// without it nothing is known about them.
+	NOTAMsAt time.Time `json:"notams_at,omitzero"`
 }
 
 var ErrUnknownAirport = errors.New("unknown airport")
@@ -220,17 +239,13 @@ func Around(ident string, nm float64) (Area, error) {
 			p.Frequencies = append(p.Frequencies, Frequency{strings.Clone(get("type")), strings.Clone(get("description")), num(get("frequency_mhz"))})
 		}
 	})
-	nearest := 200.0
 	table(assets.Navaids, func(get func(string) string) {
-		n := Navaid{strings.Clone(get("ident")), strings.Clone(get("name")), strings.Clone(get("type")), num(get("frequency_khz")), num(get("latitude_deg")), num(get("longitude_deg"))}
-		d := Distance(a.Home.Lat, a.Home.Lon, n.Lat, n.Lon)
-		if d < nm {
+		n := Navaid{strings.Clone(get("ident")), strings.Clone(get("name")), strings.Clone(get("type")), num(get("frequency_khz")), num(get("latitude_deg")), num(get("longitude_deg")), nil}
+		if Distance(a.Home.Lat, a.Home.Lon, n.Lat, n.Lon) < nm {
 			a.Navaids = append(a.Navaids, n)
 		}
-		if v := get("magnetic_variation_deg"); v != "" && d < nearest {
-			nearest, a.Declination = d, num(v)
-		}
 	})
+	a.Declination = math.Round(100*Declination(a.Home.Lat, a.Home.Lon, a.Home.ElevationFt, time.Now())) / 100
 	sort.Slice(a.Nearby, func(i, j int) bool { return a.Nearby[i].Ident < a.Nearby[j].Ident })
 	return a, nil
 }

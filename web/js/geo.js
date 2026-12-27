@@ -30,17 +30,12 @@ export function derive(a, declination = 0) {
   const d = {};
   if (a.heading !== undefined) d.heading = wrap(a.heading + declination); // true
   if (a.track !== undefined && d.heading !== undefined) d.drift = turn(d.heading, a.track);
-  if (a.gs > 40 && a.tas > 40 && a.track !== undefined && d.heading !== undefined && Math.abs(a.roll ?? 0) < 8 && Math.abs(d.drift) < 45) {
-    // Wind is the difference between movement over ground and through the air.
-    const x = a.gs * Math.sin(a.track * R) - a.tas * Math.sin(d.heading * R);
-    const y = a.gs * Math.cos(a.track * R) - a.tas * Math.cos(d.heading * R);
-    d.windKt = Math.hypot(x, y);
-    d.windDir = wrap(Math.atan2(-x, -y) / R);
-    const c = components(d.windDir, d.windKt, a.track);
-    d.head = c.head; d.cross = c.cross;
+  if (a.wind) { // measured by the server, which knows when each value came
+    d.windKt = a.wind.kt; d.windDir = a.wind.dir;
+    if (a.track !== undefined) { const c = components(d.windDir, d.windKt, a.track); d.head = c.head; d.cross = c.cross; }
   }
-  if (a.tas > 150 && a.mach > .3) {
-    d.oat = (a.tas / a.mach / 38.967854) ** 2 - 273.15;
+  if (a.wind?.temp_c !== undefined) {
+    d.oat = a.wind.temp_c;
     if (a.alt !== undefined) d.isa = d.oat - Math.max(-56.5, 15 - 1.98 * a.alt / 1000);
   }
   if (a.vrate !== undefined && a.gs > 40 && !a.on_ground) {

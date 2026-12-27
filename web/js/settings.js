@@ -53,6 +53,8 @@ function draw() {
 
     section('Weather', 'Airport reports from aviationweather.gov, every ten minutes.', 'weather', [check('enabled', s.weather.enabled, 'Fetch weather')], f => ({ enabled: f.enabled.checked })),
 
+    section('Recordings', 'Raw radio recordings made on this machine through the API.', 'recordings', [field('Space for all recordings (GB)', el('input', { name: 'max_gb', type: 'number', min: 0, step: 'any', value: s.recordings.max_gb, required: true }), 'A new recording that would not fit is refused. Nothing is deleted by itself.')], f => ({ max_gb: +f.max_gb.value })),
+
     st ? el('section', { class: 'about' }, el('h2', {}, 'About'), el('p', {}, `Running for ${ago(now() - seconds(st.started))}. ${num(st.aircraft)} aircraft in view, the farthest ${num(st.range_nm)} nm away. History is kept for 7 days.`)) : null);
 }
 

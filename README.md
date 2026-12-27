@@ -13,7 +13,7 @@ A self-contained station for watching and listening to the airspace around an ai
 
 ![Receiver console](docs/radios.png)
 
-- **For other programs:** raw samples, audio, spectrum, aircraft and events over the LAN, plus rtl_tcp and Beast. See [docs/radio_api.md](docs/radio_api.md).
+- **For other programs:** raw samples with exact start times and no hidden gaps, recordings, winds aloft, audio, spectrum, aircraft and events over the LAN, plus rtl_tcp and Beast. See [docs/radio_api.md](docs/radio_api.md).
 
 It needs no other software: no readsb, rtl_airband, SoapySDR, ffmpeg or web server.
 
@@ -58,7 +58,7 @@ Under Setup, Aircraft reception, co-atc can use aircraft data from [adsb.lol](ht
 
 ## Storage
 
-Settings are in `data/co-atc.db`, history in `data/history.db`. History is kept for 7 days. Sound is never written to disk.
+Settings are in `data/co-atc.db`, history in `data/history.db`. History is kept for 7 days. Sound is never written to disk. Received 1090 MHz messages are kept for 24 hours in `data/messages` (0.2 to 0.5 GB). Raw recordings, made only on request, are in `data/recordings`.
 
 ## Development
 

@@ -206,3 +206,44 @@ func BenchmarkNoise(b *testing.B) {
 		d.Process(iq, time.Time{}, func(Frame) {})
 	}
 }
+
+func TestIntegrity(t *testing.T) {
+	for _, v := range []struct {
+		tc, version, nic int
+		a, b, c          bool
+	}{
+		{9, 2, 11, false, false, false}, {11, 0, 8, true, true, false}, {11, 1, 9, true, false, false}, {11, 2, 8, true, false, false}, {11, 2, 9, true, true, false},
+		{12, 2, 7, false, false, false}, {16, 2, 3, true, true, false}, {16, 2, 2, false, true, false}, {18, 2, 0, false, false, false}, {21, 2, 10, false, false, false},
+		{7, 2, 9, true, false, false}, {7, 2, 8, false, false, false}, {7, 2, 8, true, false, true}, {8, 2, 7, true, false, true}, {8, 2, 6, false, false, true}, {8, 1, 0, true, false, false},
+	} {
+		var m Message
+		me := make([]byte, 7)
+		me[0] = byte(v.tc << 3)
+		if v.b {
+			me[0] |= 1
+		}
+		extended(&m, me)
+		if n := Integrity(m, v.version, v.a, v.c); n == nil || *n != v.nic {
+			t.Errorf("%+v: got %v", v, n)
+		}
+	}
+}
+
+func TestRepeatedTargets(t *testing.T) {
+	// The same position message, relabelled as sent by a ground station.
+	b, _ := hex.DecodeString("8D40621D58C382D690C8AC2863A7")
+	for cf, want := range map[byte]struct {
+		link    string
+		foreign bool
+	}{2: {"tisb", false}, 5: {"tisb", true}, 6: {"adsr", false}, 1: {"", true}} {
+		b[0], b[4] = 18<<3|cf, 0x58
+		m := Decode(Frame{Data: b, Addr: 0x40621D})
+		if m.Relay != want.link || m.NonICAO != want.foreign || m.CPR == nil || *m.Altitude != 38000 {
+			t.Errorf("%d: %+v", cf, m)
+		}
+	}
+	b[0], b[4] = 18<<3|2, 0x59 // the flag for a made-up address
+	if m := Decode(Frame{Data: b, Addr: 0x40621D}); !m.NonICAO {
+		t.Error("flag ignored")
+	}
+}

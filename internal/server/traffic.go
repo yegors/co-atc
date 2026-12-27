@@ -61,7 +61,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { v, err := fn(r); reply(w, v, err) })
 	}
 	get("/api/status", func(*http.Request) (any, error) { return a.Status(), nil })
-	get("/api/aircraft", func(*http.Request) (any, error) { return a.Traffic.All(), nil })
+	get("/api/aircraft", func(*http.Request) (any, error) { return a.Traffic.Aged(), nil })
 	get("/api/aircraft/{hex}", func(r *http.Request) (any, error) {
 		addr, ok := traffic.ParseHex(r.PathValue("hex"))
 		if !ok {
@@ -83,6 +83,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 		home := a.Area().Home
 		return a.Weather.Nearby(r.Context(), home.Lat, home.Lon)
 	})
+	get("/api/winds", s.winds)
+	mux.HandleFunc("GET /api/messages", s.messages)
+	s.recordings(mux)
 	get("/api/events", func(r *http.Request) (any, error) { return a.History.Events(page(r)) })
 	get("/api/transmissions", func(r *http.Request) (any, error) {
 		list, err := a.History.Transmissions(page(r))
@@ -191,7 +194,7 @@ func (z zipped) Write(b []byte) (int, error) { return z.z.Write(b) }
 func compress(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		stream := strings.HasPrefix(p, "/api/iq") || strings.HasPrefix(p, "/api/audio") || strings.HasSuffix(p, "/audio") || r.Header.Get("Upgrade") != "" || r.Header.Get("Range") != ""
+		stream := strings.HasPrefix(p, "/api/iq") || strings.HasPrefix(p, "/api/recordings/") || strings.HasPrefix(p, "/api/audio") || strings.HasSuffix(p, "/audio") || r.Header.Get("Upgrade") != "" || r.Header.Get("Range") != ""
 		if stream || r.Method == http.MethodHead || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			h.ServeHTTP(w, r)
 			return

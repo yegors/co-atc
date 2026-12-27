@@ -19,6 +19,7 @@ import (
 	"github.com/yegors/co-atc/internal/cloud"
 	"github.com/yegors/co-atc/internal/comms"
 	"github.com/yegors/co-atc/internal/history"
+	"github.com/yegors/co-atc/internal/modes"
 	"github.com/yegors/co-atc/internal/radio"
 	"github.com/yegors/co-atc/internal/ref"
 	"github.com/yegors/co-atc/internal/store"
@@ -30,12 +31,14 @@ import (
 const surroundings = 150
 
 type App struct {
-	Radios  *radio.Manager
-	Traffic *traffic.Tracker
-	ADSB    *adsb.Receiver
-	Comms   *comms.Log
-	History *history.Store
-	Weather *weather.Service
+	Radios   *radio.Manager
+	Traffic  *traffic.Tracker
+	ADSB     *adsb.Receiver
+	Messages *adsb.Log       // the last 24 hours as received
+	Recorder *radio.Recorder // set by Start
+	Comms    *comms.Log
+	History  *history.Store
+	Weather  *weather.Service
 
 	// Publish sends an event to everyone who is watching live.
 	Publish func(kind string, data any)
@@ -48,6 +51,8 @@ type App struct {
 	mu          sync.Mutex
 	settings    Settings
 	area        ref.Area
+	outages     map[int][]ref.Outage // by place in area.Navaids
+	noticesAt   time.Time
 	logic       *atc.Logic
 	runways     []atc.RunwayUse
 	speechError string
@@ -70,6 +75,7 @@ func Open(dir string, log *slog.Logger) (*App, error) {
 		Publish: func(string, any) {}, runways: []atc.RunwayUse{}, started: time.Now()}
 	a.Radios = radio.NewManager(st, log)
 	a.ADSB = adsb.New(a.Radios, log)
+	a.Messages = adsb.NewLog(filepath.Join(dir, "messages"), log)
 	a.Comms = comms.New(a.Radios, log)
 	if err := a.loadSettings(); err != nil {
 		a.Close()
@@ -87,7 +93,10 @@ func Open(dir string, log *slog.Logger) (*App, error) {
 func (a *App) connect() {
 	a.Traffic.OnPoint = a.History.AddPoint
 	a.ADSB.Prefer = func() string { a.mu.Lock(); defer a.mu.Unlock(); return a.settings.ADSB.Radio }
-	a.ADSB.Handle = a.Traffic.Handle
+	a.ADSB.Handle = func(f modes.Frame, source string) {
+		a.Traffic.Handle(f, source)
+		a.Messages.Add(f)
+	}
 	a.Weather.Airport = func() string {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -96,7 +105,7 @@ func (a *App) connect() {
 		}
 		return a.area.Home.Ident
 	}
-	a.Weather.Updated = func(r weather.Report) { a.Publish("weather", r) }
+	a.Weather.Updated = func(r weather.Report) { a.Publish("weather", r); a.notices(r) }
 	a.Comms.NextID = a.History.NextID
 	a.Comms.Changed = func(t history.Transmission) {
 		if t.State != "pending" {
@@ -118,12 +127,20 @@ func (a *App) Start(ctx context.Context) error {
 	if err := a.Radios.Start(ctx); err != nil {
 		return err
 	}
+	var err error
+	if a.Recorder, err = radio.NewRecorder(ctx, a.Radios, filepath.Join(a.dir, "recordings"), func() int64 {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return int64(a.settings.Recordings.MaxGB * 1e9)
+	}, a.log); err != nil {
+		return err
+	}
 	if p := a.settings.ADSB.BeastPort; p != 0 {
 		if err := a.ADSB.ServeBeast(ctx, p); err != nil {
 			a.log.Warn("Beast output is off", "error", err) // another decoder may be running
 		}
 	}
-	for _, run := range []func(context.Context){a.ADSB.Run, a.Comms.Run, a.History.Run, a.Weather.Run, a.borrow, a.think, a.stream} {
+	for _, run := range []func(context.Context){a.ADSB.Run, a.Messages.Run, a.Comms.Run, a.History.Run, a.Weather.Run, a.borrow, a.think, a.stream} {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); run(ctx) }()
 	}
@@ -134,6 +151,9 @@ func (a *App) Start(ctx context.Context) error {
 func (a *App) Close() {
 	a.Radios.Wait()
 	a.wg.Wait()
+	if a.Recorder != nil {
+		a.Recorder.Wait()
+	}
 	for _, ac := range a.Traffic.All() {
 		a.History.AddFlight(ac)
 	}
@@ -161,6 +181,7 @@ func (a *App) useStation(s Station) error {
 		logic.Recall(past)
 	}
 	a.mu.Lock()
+	a.outages, a.noticesAt = nil, time.Time{}
 	a.area, a.logic, a.runways = area, logic, logic.Runways(time.Now())
 	a.mu.Unlock()
 	return nil
@@ -170,7 +191,33 @@ func (a *App) useStation(s Station) error {
 func (a *App) Area() ref.Area {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.area
+	area := a.area
+	area.NOTAMsAt = a.noticesAt
+	if len(a.outages) > 0 {
+		area.Navaids = slices.Clone(area.Navaids)
+		now := time.Now()
+		for i, list := range a.outages {
+			list = slices.Clone(list)
+			for k := range list {
+				o := &list[k]
+				o.Active = !now.Before(o.From) && (o.Permanent || o.Estimated || o.To.IsZero() || now.Before(o.To))
+			}
+			area.Navaids[i].Outages = list
+		}
+	}
+	return area
+}
+
+// notices marks the navaids that new notices declare out of service.
+func (a *App) notices(r weather.Report) {
+	a.mu.Lock()
+	if r.Airport != a.area.Home.Ident || r.NOTAMsAt.Equal(a.noticesAt) {
+		a.mu.Unlock()
+		return
+	}
+	a.outages, a.noticesAt = weather.Outages(r.NOTAMs, a.area.Navaids, time.Now()), r.NOTAMsAt
+	a.mu.Unlock()
+	a.Publish("area", a.Area())
 }
 
 // think runs the ATC logic once a second.

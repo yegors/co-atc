@@ -75,6 +75,8 @@ function place(p) {
   } else if (p.kind === 'navaid') {
     sub = `${it.name} ${it.type}`;
     rows.push(el('p', { class: 'morse' }, inMorse(it.ident)), el('p', {}, it.khz >= 100000 ? tuneButton(it.khz * 1000, `${freqText(it)} MHz`) : `${freqText(it)} kHz`));
+    const day = t => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + 'Z';
+    for (const o of it.outages || []) rows.push(el('p', { class: o.active ? 'warn' : 'note' }, `${o.part} out of service ${o.active ? '' : `from ${day(o.from)} `}${o.permanent ? 'permanently' : o.to ? `until ${o.estimated ? 'about ' : ''}${day(o.to)}` : ''} (${o.notam})`));
   } else if (p.kind === 'station') { sub = it.category || ''; rows.push(el('p', { class: 'raw' }, it.metar)); }
   else { title = `${Math.abs(it.lat).toFixed(4)}${it.lat < 0 ? 'S' : 'N'} ${Math.abs(it.lon).toFixed(4)}${it.lon < 0 ? 'W' : 'E'}`; }
   if (p.kind === 'point' && state.area?.navaids?.length) { const n = [...state.area.navaids].filter(o => o.type.startsWith('VOR')).sort((a, b) => distance(it.lat, it.lon, a.lat, a.lon) - distance(it.lat, it.lon, b.lat, b.lon))[0]; if (n) rows.push(el('p', {}, `${distance(n.lat, n.lon, it.lat, it.lon).toFixed(1)} nm, ${deg(wrap(bearing(n.lat, n.lon, it.lat, it.lon) - state.area.declination))} from ${n.ident}`)); }

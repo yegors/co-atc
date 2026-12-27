@@ -12,6 +12,7 @@ type Message struct {
 	Addr     uint32
 	TypeCode int // extended squitter type, 0 otherwise
 	NonICAO  bool
+	Relay    string // "tisb" or "adsr": sent by a ground station about this aircraft
 
 	Altitude   *int // feet, barometric
 	GeomAlt    *int // feet
@@ -35,6 +36,9 @@ type Message struct {
 	Emergency  *int
 	Version    *int
 	NACp, SIL  *int
+	NIC        *int  // containment category as far as this message tells; see Integrity
+	NICA, NICC *bool // supplements that refine it, sent separately
+	NICB       bool
 	Alert      bool
 	Ident      bool
 	CPR        *CPR
@@ -96,12 +100,35 @@ func Decode(f Frame) Message {
 		}
 	case 17, 18:
 		if m.DF == 18 {
-			switch field(d, 6, 3) {
+			// Ground stations rebroadcast radar targets (TIS-B) and aircraft
+			// heard on other links (ADS-R). A flag tells if the address is a
+			// real one; its place depends on the message.
+			tc, flag := field(d, 33, 5), 0
+			switch {
+			case tc >= 5 && tc <= 8:
+				flag = 33 + 20
+			case tc >= 9 && tc <= 18 || tc >= 20 && tc <= 22:
+				flag = 33 + 7
+			case tc == 19:
+				flag = 33 + 8
+			case tc == 28 || tc == 31:
+				flag = 33 + 55
+			case tc == 29:
+				flag = 33 + 50
+			}
+			switch cf := field(d, 6, 3); cf {
 			case 0:
-			case 1, 5, 6:
-				m.NonICAO = field(d, 6, 3) != 6
+			case 1:
+				m.NonICAO = true
+			case 2, 5, 6:
+				m.Relay = "tisb"
+				if cf == 6 {
+					m.Relay = "adsr"
+				}
+				m.NonICAO = cf == 5 || flag != 0 && field(d, flag, 1) == 1
 			default:
-				return m // TIS-B management and coarse formats
+				m.Relay = "tisb"
+				return m // management and coarse formats
 			}
 		}
 		extended(&m, d[4:11])
@@ -124,6 +151,7 @@ func extended(m *Message, me []byte) {
 		if field(me, 13, 1) == 1 {
 			m.Track = ptr(float64(field(me, 14, 7)) * 360 / 128)
 		}
+		m.NIC = ptr([]int{11, 10, 8, 0}[tc-5])
 		m.CPR = &CPR{Odd: field(me, 22, 1) == 1, Surface: true, Lat: field(me, 23, 17), Lon: field(me, 40, 17)}
 	case tc >= 9 && tc <= 18 || tc >= 20 && tc <= 22:
 		m.OnGround = ptr(false)
@@ -139,6 +167,8 @@ func extended(m *Message, me []byte) {
 		} else if s == 3 {
 			m.Ident = true
 		}
+		m.NIC = ptr([]int{11, 10, 8, 7, 6, 5, 4, 2, 1, 0, 0, 11, 10, 0}[tc-9])
+		m.NICB = field(me, 8, 1) == 1 && m.Relay == ""
 		lat, lon := field(me, 23, 17), field(me, 40, 17)
 		if raw != 0 || lat != 0 || lon != 0 {
 			m.CPR = &CPR{Odd: field(me, 22, 1) == 1, Lat: lat, Lon: lon}
@@ -165,8 +195,46 @@ func extended(m *Message, me []byte) {
 		if *m.Version >= 1 {
 			m.NACp = ptr(int(field(me, 45, 4)))
 			m.SIL = ptr(int(field(me, 51, 2)))
+			m.NICA = ptr(field(me, 44, 1) == 1)
+			if field(me, 6, 3) == 1 && *m.Version >= 2 {
+				m.NICC = ptr(field(me, 20, 1) == 1)
+			}
 		}
 	}
+}
+
+// Integrity works out the navigation integrity category of a position: how
+// large the circle is that surely contains the aircraft. Most types of
+// position message stand for one category; for some, extra bits decide between
+// two or three. RTCA DO-260B table 2-14, as told in "The 1090 Megahertz Riddle".
+func Integrity(m Message, version int, a, c bool) *int {
+	if m.NIC == nil {
+		return nil
+	}
+	n, b := *m.NIC, m.NICB
+	switch tc := m.TypeCode; {
+	case version == 1 && tc == 7 && a, version >= 2 && tc == 7 && a && !c:
+		n = 9
+	case version >= 2 && tc == 8 && a && c:
+		n = 7
+	case version >= 2 && tc == 8 && (a || c):
+		n = 6
+	case version == 1 && tc == 11 && a, version >= 2 && tc == 11 && a && b:
+		n = 9
+	case version >= 2 && tc == 16 && a && b, version == 1 && tc == 16 && a:
+		n = 3
+	}
+	return &n
+}
+
+// Sender returns the address in a message that has been accepted. Replies to
+// radar carry it mixed into the parity.
+func Sender(d []byte) uint32 {
+	switch d[0] >> 3 {
+	case 11, 17, 18:
+		return uint32(d[1])<<16 | uint32(d[2])<<8 | uint32(d[3])
+	}
+	return residual(d)
 }
 
 func velocity(m *Message, me []byte) {
@@ -217,7 +285,7 @@ func velocity(m *Message, me []byte) {
 			m.GeomRate = &v
 		}
 	}
-	if g := field(me, 50, 7); g != 0 {
+	if g := field(me, 50, 7); g != 0 && m.Relay != "tisb" {
 		v := int(g-1) * 25
 		if field(me, 49, 1) == 1 {
 			v = -v

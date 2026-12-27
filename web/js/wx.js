@@ -1,10 +1,10 @@
 // Weather: the header, and the panel with report, forecast, notices, runway
 // wind and the wind measured by aircraft.
-import { $, el, text, sync, ago, pad, deg, num } from './util.js';
-import { state, on, emit, live, now, seconds, realNow } from './live.js';
-import { components, derive, wrap } from './geo.js';
+import { $, el, api, text, sync, ago, pad, deg, num } from './util.js';
+import { state, on, emit, now, seconds, realNow } from './live.js';
+import { components } from './geo.js';
 
-const samples = new Map(); // aircraft → [time, altitude, direction, speed, temperature]
+let levels = null; // wind by altitude, measured by aircraft
 let tab = 'metar';
 
 const list = k => (state.status?.runways || []).filter(r => r[k] >= .15).sort((a, b) => b[k] - a[k]).map(r => r.runway);
@@ -25,25 +25,10 @@ export function header() {
   text($('notam-n'), String(w?.notams?.length || 0));
 }
 
-function collect() {
-  const t = realNow();
-  for (const a of live.aircraft.values()) {
-    if (a.alt === undefined || a.on_ground || t - a.seenAt > 10) continue;
-    const d = derive(a, state.area?.declination);
-    if (d.windKt !== undefined && d.windKt < 250) samples.set(a.hex, [t, a.alt, d.windDir, d.windKt, d.oat]);
-  }
-  for (const [k, s] of samples) if (t - s[0] > 900) samples.delete(k);
-}
-// aloft averages wind as arrows, not as angles.
-function aloft() {
-  const out = [];
-  for (const [lo, hi] of [[0, 3000], [3000, 6000], [6000, 10000], [10000, 15000], [15000, 20000], [20000, 26000], [26000, 32000], [32000, 37000], [37000, 50000]]) {
-    const s = [...samples.values()].filter(v => v[1] >= lo && v[1] < hi);
-    if (!s.length) continue;
-    const x = s.reduce((n, v) => n + Math.sin(v[2] * Math.PI / 180) * v[3], 0) / s.length, y = s.reduce((n, v) => n + Math.cos(v[2] * Math.PI / 180) * v[3], 0) / s.length, temps = s.filter(v => v[4] !== undefined);
-    out.unshift({ band: `${pad(lo / 100, 3)}–${pad(hi / 100, 3)}`, dir: wrap(Math.atan2(x, y) * 180 / Math.PI), kt: Math.hypot(x, y), temp: temps.length ? temps.reduce((n, v) => n + v[4], 0) / temps.length : null, n: s.length });
-  }
-  return out;
+async function measure() {
+  if ($('wx').hidden || tab !== 'winds') return;
+  try { levels = (await api('GET', '/winds')).levels; } catch { /* shown already */ }
+  draw();
 }
 
 const table = (head, rows) => el('table', {}, el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h)))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, c))))));
@@ -81,9 +66,8 @@ function draw() {
     }
     if (!all.length) kids.push(note('No notices.'));
   } else {
-    const rows = aloft();
-    kids.push(note('Measured in the last 15 minutes by aircraft that report heading and airspeed. Altitudes in hundreds of feet.'));
-    kids.push(rows.length ? table(['Altitude', 'From (true)', 'Wind', 'Temp', 'Aircraft'], rows.map(r => [r.band, deg(r.dir), `${Math.round(r.kt)} kt`, r.temp === null ? '–' : `${Math.round(r.temp)} °C`, String(r.n)])) : note('No measurements yet.'));
+    kids.push(note('Measured in the last 30 minutes, within 100 nm, by aircraft that report heading and airspeed. Pressure altitude in hundreds of feet.'));
+    kids.push(levels?.length ? table(['Altitude', 'From (true)', 'Wind', 'Temp', 'Samples', 'Aircraft', 'Newest'], [...levels].reverse().map(r => [`${pad(r.from / 100, 3)}–${pad(r.to / 100, 3)}`, deg(r.dir), `${r.kt} kt`, r.temp_c === undefined ? '–' : `${Math.round(r.temp_c)} °C`, String(r.samples), String(r.aircraft), `${ago(r.age_s)} ago`])) : note(levels ? 'No measurements yet.' : 'Loading…'));
   }
   const at = box.scrollTop;
   box.replaceChildren(...kids);
@@ -98,15 +82,15 @@ export function toggleWx(t) {
   for (const b of document.querySelectorAll('[data-wx]')) b.setAttribute('aria-expanded', !same && b.dataset.wx === t);
   $('wx-body').scrollTop = 0;
   draw();
+  measure();
 }
 export const closeWx = () => $('wx').hidden ? false : (toggleWx(tab), true);
 
 export function start() {
   on('pop', who => { if (who !== 'wx') closeWx(); });
   for (const b of document.querySelectorAll('[data-wx]')) b.onclick = () => toggleWx(b.dataset.wx);
-  for (const b of document.querySelectorAll('#wx-tabs button')) b.onclick = () => { tab = b.dataset.tab; $('wx-body').scrollTop = 0; draw(); };
+  for (const b of document.querySelectorAll('#wx-tabs button')) b.onclick = () => { tab = b.dataset.tab; $('wx-body').scrollTop = 0; draw(); measure(); };
   $('wx-close').onclick = closeWx;
   on('weather runways', draw);
-  setInterval(collect, 3000);
-  setInterval(() => { if (tab === 'winds') draw(); }, 5000);
+  setInterval(measure, 10000);
 }

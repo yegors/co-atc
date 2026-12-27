@@ -53,6 +53,11 @@ func Aircraft(ctx context.Context, lat, lon float64, nm int) ([]traffic.Report, 
 			QNH      *float64 `json:"nav_qnh"`
 			Rate     *float64 `json:"baro_rate"`
 			SelAlt   *float64 `json:"nav_altitude_mcp"`
+			Version  *int     `json:"version"`
+			NIC      *int     `json:"nic"`
+			NACp     *int     `json:"nac_p"`
+			SIL      *int     `json:"sil"`
+			Type     string   `json:"type"` // adsb_icao, tisb_icao, mlat ...
 			Seen     float64  `json:"seen"`
 			SeenPos  float64  `json:"seen_pos"`
 		} `json:"ac"`
@@ -71,12 +76,18 @@ func Aircraft(ctx context.Context, lat, lon float64, nm int) ([]traffic.Report, 
 	var out []traffic.Report
 	for _, a := range v.AC {
 		addr, ok := traffic.ParseHex(a.Hex)
-		if !ok { // "~" marks addresses that are not aircraft registrations
+		if !ok || strings.HasPrefix(a.Hex, "~") { // "~" marks addresses that are not aircraft registrations
 			continue
 		}
 		r := traffic.Report{Addr: addr, Callsign: strings.TrimSpace(a.Flight), Category: a.Category, Squawk: a.Squawk, Lat: a.Lat, Lon: a.Lon,
 			GS: a.GS, Track: a.Track, IAS: a.IAS, TAS: a.TAS, Mach: a.Mach, Heading: a.Heading, QNH: a.QNH, VRate: whole(a.Rate), SelAlt: whole(a.SelAlt),
+			Version: a.Version, NIC: a.NIC, NACp: a.NACp, SIL: a.SIL,
 			Seen: now.Add(-time.Duration(a.Seen * float64(time.Second))), PosAt: now.Add(-time.Duration(a.SeenPos * float64(time.Second)))}
+		for _, l := range []string{"tisb", "adsr", "mlat"} {
+			if strings.HasPrefix(a.Type, l) {
+				r.Link = l
+			}
+		}
 		switch alt := a.Alt.(type) {
 		case float64:
 			ground := false

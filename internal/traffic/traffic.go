@@ -85,6 +85,18 @@ type Aircraft struct {
 	First     time.Time `json:"first"`
 	Seen      time.Time `json:"seen"`
 	Source    string    `json:"source"`
+	// Link is how the position came: adsb; tisb or adsr, repeated by a ground
+	// station; mode_s, radar replies without position; mlat; internet.
+	Link    string `json:"link"`
+	Version *int   `json:"version,omitempty"` // of the ADS-B standard on board
+	NIC     *int   `json:"nic,omitempty"`     // position integrity, 0-11
+	NACp    *int   `json:"nac_p,omitempty"`   // position accuracy, 0-11
+	SIL     *int   `json:"sil,omitempty"`     // chance of exceeding the NIC radius, 0-3
+	Wind    *Wind  `json:"wind,omitempty"`
+
+	// Age is the seconds since each value was received, by its name here;
+	// "position" is lat and lon. Only in answers to requests.
+	Age map[string]float64 `json:"age,omitempty"`
 
 	// Filled in by the ATC logic.
 	Phase      string    `json:"phase"`
@@ -123,6 +135,15 @@ type target struct {
 	selAlt      reading[int]
 	qnh         reading[float64]
 	emergency   reading[int]
+	nic, nacp   reading[int]
+	sil         reading[int]
+	version     reading[int]
+	nicA, nicC  reading[bool]
+	link        reading[string]
+	wind        reading[Wind]
+	windKept    time.Time
+	track1      reading[float64] // earlier tracks, at least 5 s apart
+	track2      reading[float64]
 	even, odd   cprAt
 	lat, lon    float64
 	posAt       time.Time
@@ -154,6 +175,7 @@ type Tracker struct {
 	station Station
 	targets map[uint32]*target
 	gone    []string
+	winds   []windSample // oldest first
 
 	messages, positions, rejected uint64
 
@@ -178,18 +200,34 @@ func (t *Tracker) Counts() (messages, positions, rejected uint64) {
 	return t.messages, t.positions, t.rejected
 }
 
-func Hex(addr uint32) string { return fmt.Sprintf("%06x", addr) }
+// foreign marks addresses that are not ICAO aircraft addresses, such as those
+// ground stations make up for radar targets. They are written with a "~".
+const foreign = 1 << 24
+
+func Hex(addr uint32) string {
+	if addr&foreign != 0 {
+		return fmt.Sprintf("~%06x", addr&^foreign)
+	}
+	return fmt.Sprintf("%06x", addr)
+}
 
 func ParseHex(s string) (addr uint32, ok bool) {
+	s, other := strings.CutPrefix(s, "~")
 	n, err := fmt.Sscanf(strings.ToLower(s), "%06x", &addr)
+	if other {
+		addr |= foreign
+	}
 	return addr, n == 1 && err == nil && len(s) == 6
 }
 
 // Handle adds one message to the picture.
 func (t *Tracker) Handle(f modes.Frame, source string) {
 	m := modes.Decode(f)
-	if m.NonICAO || m.Addr == 0 {
+	if m.Addr == 0 || m.Relay != "" && m.TypeCode == 0 {
 		return
+	}
+	if m.NonICAO {
+		m.Addr |= foreign
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -197,10 +235,27 @@ func (t *Tracker) Handle(f modes.Frame, source string) {
 	a := t.targets[m.Addr]
 	if a == nil {
 		a = &target{addr: m.Addr, first: f.Time, signal: f.Signal, phase: "new", phaseSince: f.Time}
-		a.frame, _ = ref.Lookup(m.Addr)
+		if !m.NonICAO {
+			a.frame, _ = ref.Lookup(m.Addr)
+		}
 		t.targets[m.Addr] = a
 	}
 	at := f.Time
+	es := m.DF == 17 || m.DF == 18
+	if es {
+		link := "adsb"
+		if m.Relay != "" {
+			link = m.Relay
+		}
+		if link != a.link.v {
+			// What the aircraft says itself is better than what is repeated.
+			if link != "adsb" && a.link.v == "adsb" && at.Sub(a.link.at) < 10*time.Second {
+				return
+			}
+			a.even, a.odd = cprAt{}, cprAt{}
+		}
+		a.link.set(&link, at)
+	}
 	a.seen, a.source, a.dirty = at, source, true
 	a.messages++
 	a.signal += (f.Signal - a.signal) * .1
@@ -235,7 +290,6 @@ func (t *Tracker) Handle(f modes.Frame, source string) {
 	if m.DF == 17 || m.DF == 18 || m.DF == 11 || m.DF == 4 || m.DF == 5 || m.DF == 20 || m.DF == 21 {
 		a.ground.set(m.OnGround, at)
 	}
-	es := m.DF == 17 || m.DF == 18
 	// Replies to radar are recognised by plausibility only, so they never
 	// replace fresh values the aircraft broadcast itself.
 	setF := func(r *reading[float64], v *float64, tolerance float64) {
@@ -261,8 +315,18 @@ func (t *Tracker) Handle(f modes.Frame, source string) {
 	a.selAlt.set(m.SelAlt, at)
 	a.qnh.set(m.QNH, at)
 	a.emergency.set(m.Emergency, at)
+	a.version.set(m.Version, at)
+	a.nacp.set(m.NACp, at)
+	a.sil.set(m.SIL, at)
+	a.nicA.set(m.NICA, at)
+	a.nicC.set(m.NICC, at)
+	a.nic.set(modes.Integrity(m, a.version.v, a.nicA.v, a.nicC.v), at)
 	if m.CPR != nil {
 		t.position(a, *m.CPR, at)
+	}
+	a.followTrack(at)
+	if m.Heading != nil || m.TAS != nil || m.Track != nil {
+		t.measure(a, at)
 	}
 }
 
@@ -273,6 +337,8 @@ type Report struct {
 	Lat, Lon, GS, Track, IAS, TAS *float64
 	Mach, Heading, QNH            *float64
 	Alt, VRate, SelAlt            *int
+	Version, NIC, NACp, SIL       *int
+	Link                          string // tisb, adsr or mlat, if known
 	OnGround                      *bool
 	Seen, PosAt                   time.Time
 }
@@ -318,6 +384,17 @@ func (t *Tracker) Observe(r Report) {
 	if r.Lat != nil && r.Lon != nil && r.PosAt.After(a.posAt) {
 		t.accept(a, *r.Lat, *r.Lon, r.PosAt)
 	}
+	link := r.Link
+	if link == "" {
+		link = "internet"
+	}
+	a.link.set(&link, at)
+	a.version.set(r.Version, at)
+	a.nic.set(r.NIC, at)
+	a.nacp.set(r.NACp, at)
+	a.sil.set(r.SIL, at)
+	a.followTrack(at)
+	t.measure(a, at)
 }
 
 // Clear forgets all aircraft, when the source changes.
@@ -327,7 +404,7 @@ func (t *Tracker) Clear() {
 	for addr := range t.targets {
 		t.gone = append(t.gone, Hex(addr))
 	}
-	t.targets = map[uint32]*target{}
+	t.targets, t.winds = map[uint32]*target{}, nil
 }
 
 func (a *target) altitude(v *int, at time.Time) {
@@ -458,7 +535,15 @@ func (t *Tracker) snapshot(a *target, now time.Time) Aircraft {
 		Roll: a.roll.get(now), SelAlt: a.selAlt.get(now), QNH: a.qnh.get(now),
 		Signal: math.Round(a.signal*10) / 10, Messages: a.messages, First: a.first, Seen: a.seen, Source: a.source,
 		Phase: a.phase, PhaseSince: a.phaseSince, Runway: a.runway,
+		NIC: a.nic.get(now), NACp: a.nacp.get(now), SIL: a.sil.get(now), Wind: a.wind.get(now), Link: "mode_s",
 		Callsign: a.callsign.v, Squawk: a.squawk.v, // identity does not go stale while in view
+	}
+	if l := a.link.get(now); l != nil {
+		s.Link = *l
+	}
+	if !a.version.at.IsZero() { // fixed equipment
+		v := a.version.v
+		s.Version = &v
 	}
 	if e := a.emergency.get(now); e != nil {
 		s.Emergency = *e
@@ -477,18 +562,49 @@ func (t *Tracker) snapshot(a *target, now time.Time) Aircraft {
 	return s
 }
 
+// ages tells how old each value in a snapshot is.
+func (a *target) ages(now time.Time) map[string]float64 {
+	out := map[string]float64{}
+	add := func(name string, at time.Time, always bool) {
+		if d := now.Sub(at); !at.IsZero() && (always || d <= fresh) {
+			out[name] = math.Round(10*math.Max(0, d.Seconds())) / 10
+		}
+	}
+	add("position", a.posAt, true)
+	add("callsign", a.callsign.at, true)
+	add("squawk", a.squawk.at, true)
+	add("version", a.version.at, true)
+	for name, at := range map[string]time.Time{
+		"alt": a.alt.at, "geom_alt": a.geom.at, "on_ground": a.ground.at, "gs": a.gs.at, "track": a.track.at, "heading": a.heading.at, "ias": a.ias.at,
+		"tas": a.tas.at, "mach": a.mach.at, "vrate": a.vrate.at, "roll": a.roll.at, "sel_alt": a.selAlt.at, "qnh": a.qnh.at, "emergency": a.emergency.at,
+		"nic": a.nic.at, "nac_p": a.nacp.at, "sil": a.sil.at, "wind": a.wind.at, "link": a.link.at,
+	} {
+		add(name, at, false)
+	}
+	return out
+}
+
 // visible hides addresses heard only once: they may be decoding accidents.
 func (a *target) visible() bool { return a.messages > 2 }
 
 // All returns every aircraft, ordered by address.
-func (t *Tracker) All() []Aircraft {
+func (t *Tracker) All() []Aircraft { return t.all(false) }
+
+// Aged is All with the age of every value.
+func (t *Tracker) Aged() []Aircraft { return t.all(true) }
+
+func (t *Tracker) all(aged bool) []Aircraft {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
 	out := make([]Aircraft, 0, len(t.targets))
 	for _, a := range t.targets {
 		if a.visible() {
-			out = append(out, t.snapshot(a, now))
+			s := t.snapshot(a, now)
+			if aged {
+				s.Age = a.ages(now)
+			}
+			out = append(out, s)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Hex < out[j].Hex })
@@ -503,7 +619,10 @@ func (t *Tracker) Get(addr uint32) (Aircraft, []Point, bool) {
 	if a == nil {
 		return Aircraft{}, nil, false
 	}
-	return t.snapshot(a, time.Now()), append([]Point(nil), a.points...), true
+	now := time.Now()
+	s := t.snapshot(a, now)
+	s.Age = a.ages(now)
+	return s, append([]Point(nil), a.points...), true
 }
 
 // Phases returns the flight phases an aircraft went through, oldest first.

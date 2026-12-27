@@ -13,6 +13,8 @@ var (
 	Airports string
 	//go:embed runways.csv
 	Runways string
+	//go:embed wmm.cof
+	Magnetic string // World Magnetic Model 2025, NOAA, public domain
 	//go:embed navaids.csv
 	Navaids string
 	//go:embed airport-frequencies.csv

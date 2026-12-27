@@ -17,11 +17,17 @@ const kindSettings = "settings"
 
 // Settings are all choices that are not about a radio or a receiver.
 type Settings struct {
-	Station   Station   `json:"station"`
-	ADSB      ADSB      `json:"adsb"`
-	Weather   Weather   `json:"weather"`
-	Speech    Speech    `json:"speech"`
-	Assistant Assistant `json:"assistant"`
+	Station    Station    `json:"station"`
+	ADSB       ADSB       `json:"adsb"`
+	Weather    Weather    `json:"weather"`
+	Speech     Speech     `json:"speech"`
+	Assistant  Assistant  `json:"assistant"`
+	Recordings Recordings `json:"recordings"`
+}
+
+// Recordings limits raw recordings made on this machine.
+type Recordings struct {
+	MaxGB float64 `json:"max_gb"` // all together
 }
 
 type Station struct {
@@ -69,7 +75,8 @@ func defaults() Settings {
 		Weather: Weather{Enabled: true},
 		Speech: Speech{URL: "https://api.openai.com/v1", Model: "gpt-4o-transcribe", Language: "en",
 			Prompt: "Air traffic control radio. Transcribe exactly what is said, with standard phraseology. Write [unclear] for words that cannot be made out."},
-		Assistant: Assistant{Model: "gpt-realtime", Voice: "ash"},
+		Assistant:  Assistant{Model: "gpt-realtime", Voice: "ash"},
+		Recordings: Recordings{MaxGB: 50},
 	}
 }
 
@@ -85,11 +92,13 @@ func (s *Settings) section(name string) any {
 		return &s.Speech
 	case "assistant":
 		return &s.Assistant
+	case "recordings":
+		return &s.Recordings
 	}
 	return nil
 }
 
-var sections = []string{"station", "adsb", "weather", "speech", "assistant"}
+var sections = []string{"station", "adsb", "weather", "speech", "assistant", "recordings"}
 
 func (a *App) loadSettings() error {
 	a.settings = defaults()
@@ -162,6 +171,9 @@ func (s *Settings) check() error {
 	}
 	if s.ADSB.BeastPort < 0 || s.ADSB.BeastPort > 65535 {
 		return errors.New("beast_port must be 0-65535")
+	}
+	if !(s.Recordings.MaxGB >= 0 && s.Recordings.MaxGB < 1e6) {
+		return errors.New("max_gb must be 0 or more")
 	}
 	if u, err := url.Parse(s.Speech.URL); err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
 		return errors.New("url must start with http:// or https://")

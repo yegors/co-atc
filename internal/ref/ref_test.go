@@ -3,6 +3,7 @@ package ref
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 func TestLookup(t *testing.T) {
@@ -66,4 +67,17 @@ func TestCorrectedAirline(t *testing.T) {
 	if a, ok := AirlineOf("ROU1833"); !ok || a.Name != "Air Canada Rouge" || a.Radio != "ROUGE" {
 		t.Errorf("%+v", a)
 	}
+}
+
+func TestDeclination(t *testing.T) {
+	// Year, km, latitude, longitude, answer: from NOAA's list of test values.
+	for _, v := range [][5]float64{
+		{2025, 48, 80, -96, -29.91}, {2025, 65, 43, 93, .5}, {2025, 39, -59, -8, -15.75}, {2025, 94, -29, -110, 15.74},
+		{2025.5, 69, 38, -144, 12.93}, {2025.5, 50, -70, -133, 57.21}, {2025.5, 44, 33, -118, 11.1}, {2026, 74, -57, 3, -22.51}, {2026, 46, -24, -122, 14.01},
+	} {
+		if d := declination(v[2], v[3], v[1], v[0]); math.Abs(d-v[4]) > .006 {
+			t.Errorf("%v: got %.3f", v, d)
+		}
+	}
+	t.Log(Declination(43.68, -79.63, 0, time.Now()), Declination(45.4, -75.7, 0, time.Now()), Declination(42.3, -83, 0, time.Now()))
 }

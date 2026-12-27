@@ -33,6 +33,8 @@ const sections = [
   ]],
   ['Position and altitude', false, [
     ['Latitude', a => a.lat?.toFixed(5)], ['Longitude', a => a.lon?.toFixed(5)], ['Pressure altitude', a => ft(a.alt)], ['GPS altitude', a => ft(a.geom_alt)],
+    ['Integrity', a => a.nic === undefined ? undefined : `NIC ${a.nic}${a.sil === undefined ? '' : `, SIL ${a.sil}`}`], ['Accuracy', a => a.nac_p === undefined ? undefined : `NACp ${a.nac_p}`], ['ADS-B version', a => a.version === undefined ? undefined : String(a.version)],
+    ['Position from', a => ({ adsb: 'Aircraft (ADS-B)', tisb: 'Ground radar (TIS-B)', adsr: 'Ground relay (ADS-R)', mode_s: 'No position sent', mlat: 'Multilateration', internet: 'Internet' })[a.link]],
   ]],
   ['Identity and reception', false, [
     ['Address', a => a.hex.toUpperCase()], ['Registered in', a => country(a.hex)], ['Owner', a => a.owner], ['Wake category', a => ({ J: 'Super', H: 'Heavy', M: 'Medium', L: 'Light' })[wake(a)]], ['Emitter category', a => a.category],

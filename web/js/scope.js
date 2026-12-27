@@ -313,7 +313,9 @@ function places(g, m) {
     g.strokeStyle = g.fillStyle = ink.nav;
     g.lineWidth = 1.2;
     navaid(g, n, x, y);
-    if (m.zoom > 8) label(m.zoom > 10.500 ? `${n.ident} ${freqText(n)}` : n.ident, x, y, ink.nav);
+    const out = n.outages?.some(o => o.active);
+    if (out) { g.strokeStyle = '#ffb02e'; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 9, y - 9); g.lineTo(x + 9, y + 9); g.moveTo(x + 9, y - 9); g.lineTo(x - 9, y + 9); g.stroke(); }
+    if (m.zoom > 8) label((m.zoom > 10.500 ? `${n.ident} ${freqText(n)}` : n.ident) + (out ? ' U/S' : ''), x, y, out ? '#ffb02e' : ink.nav);
   }
   if (cfg.stations) for (const s of stations) {
     const [x, y] = m.project(s.lat, s.lon);

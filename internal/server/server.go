@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,7 +55,18 @@ func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
 	mux.HandleFunc("PATCH /api/radios/{id}", s.tune)
 	mux.HandleFunc("POST /api/radios/{id}/reservation", s.reserve)
 	mux.HandleFunc("DELETE /api/radios/{id}/reservation", func(w http.ResponseWriter, r *http.Request) {
-		st, err := m.Release(r.PathValue("id"))
+		who := r.URL.Query().Get("who")
+		if who == "" && r.ContentLength != 0 {
+			var q struct {
+				Who string `json:"who"`
+			}
+			if err := decode(r, &q); err != nil {
+				reply(w, nil, err)
+				return
+			}
+			who = q.Who
+		}
+		st, err := m.Release(r.PathValue("id"), who)
 		reply(w, st, err)
 	})
 	mux.HandleFunc("GET /api/radios/{id}/spectrum", s.spectrum)
@@ -85,7 +97,7 @@ func noCache(h http.Handler) http.Handler {
 func cors(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Expose-Headers", "X-Radio, X-Center-Freq, X-Sample-Rate, X-Format")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Radio, X-Center-Freq, X-Sample-Rate, X-Format, X-Scale, X-Start-Time, X-Start-Accuracy")
 		if r.Method == http.MethodOptions {
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
@@ -167,54 +179,148 @@ func (s *Server) saveReceiver(w http.ResponseWriter, r *http.Request) {
 	reply(w, st, err)
 }
 
-// iq streams raw samples as an endless HTTP body, so that curl, a pipe or any
-// HTTP library is a complete client.
-func (s *Server) iq(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	num := func(name string) uint64 {
-		v, _ := strconv.ParseFloat(q.Get(name), 64) // accepts 1090e6
-		if v < 0 || v > 1e10 || math.IsNaN(v) {
-			return 0
-		}
-		return uint64(v)
+func number(s string) (float64, error) {
+	if s == "" {
+		return 0, nil
 	}
-	req := radio.IQRequest{Radio: q.Get("radio"), Freq: num("freq"), Rate: uint32(num("rate")), Format: q.Get("format")}
+	v, err := strconv.ParseFloat(s, 64) // accepts 1090e6
+	if err != nil || !(v >= 0 && v <= 1e10) {
+		return 0, fmt.Errorf("%q is not a usable number", s)
+	}
+	return v, nil
+}
+
+func iqRequest(q url.Values) (req radio.IQRequest, err error) {
+	req = radio.IQRequest{Radio: q.Get("radio"), Format: q.Get("format")}
+	var v [4]float64
+	for i, name := range []string{"freq", "rate", "seconds", "scale"} {
+		s := q.Get(name)
+		if name == "scale" && s == "auto" {
+			v[i] = -1
+			continue
+		}
+		if v[i], err = number(s); err != nil {
+			return req, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	req.Freq, req.Rate, req.Seconds, req.Scale = uint64(v[0]), uint32(min(v[1], 4e9)), v[2], v[3]
+	switch q.Get("strict") {
+	case "", "0", "false":
+	case "1", "true":
+		req.Strict = true
+	default:
+		return req, errors.New("strict must be 1 or 0")
+	}
+	return req, nil
+}
+
+// iq streams raw samples as an HTTP body, so that curl, a pipe or any HTTP
+// library is a complete client.
+//
+// Missing samples are never hidden. A strict stream ends at the first one; if
+// it was to have a certain length, that length is announced, so every client
+// reports the early end as an error. Other streams tell in their trailers.
+func (s *Server) iq(w http.ResponseWriter, r *http.Request) {
+	req, err := iqRequest(r.URL.Query())
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
 	st, err := s.radios.OpenIQ(req)
 	if err != nil {
 		reply(w, nil, err)
 		return
 	}
 	defer st.Close()
+	patience := 30 * time.Second // the radio may come back
+	if req.Strict {
+		patience = 3 * time.Second
+	}
+	var first []byte
+	select { // the headers say when the first sample was taken
+	case <-r.Context().Done():
+		return
+	case b, ok := <-st.C:
+		if !ok {
+			reply(w, nil, errors.New("samples were lost at once; try again"))
+			return
+		}
+		first = b
+	case <-time.After(10 * time.Second):
+		reply(w, nil, errors.New("the radio delivers no samples"))
+		return
+	}
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("X-Radio", st.Radio)
 	h.Set("X-Center-Freq", strconv.FormatUint(st.Center, 10))
 	h.Set("X-Sample-Rate", strconv.FormatUint(uint64(st.Rate), 10))
 	h.Set("X-Format", st.Format)
-	var end <-chan time.Time
-	if n := num("seconds"); n > 0 { // a recording of limited length
-		end = time.After(time.Duration(min(n, 3600)) * time.Second)
+	h.Set("X-Scale", strconv.FormatFloat(st.Scale, 'g', -1, 64))
+	at, off, synced := st.Start()
+	h.Set("X-Start-Time", at.UTC().Format("2006-01-02T15:04:05.000000Z"))
+	if synced {
+		h.Set("X-Start-Accuracy", strconv.FormatFloat(off, 'f', 4, 64))
+	} else {
+		h.Set("X-Start-Accuracy", "unknown")
+	}
+	if st.Count() > 0 {
 		h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s_%d_%d.%s"`, st.Radio, st.Center, st.Rate, st.Format))
 	}
+	fixed := req.Strict && st.Count() > 0
+	if fixed {
+		h.Set("Content-Length", strconv.FormatUint(st.Count()*uint64(st.Bytes), 10))
+	} else {
+		h.Set("Trailer", "X-End, X-Samples, X-Good-Samples, X-Lost-Samples")
+	}
+	s.log.Info("iq client connected", "client", r.RemoteAddr, "radio", st.Radio, "freq", st.Center, "rate", st.Rate, "format", st.Format, "strict", req.Strict)
+	sent, end := uint64(0), ""
+	defer func() {
+		gaps, lost := st.Gaps()
+		good := sent
+		if len(gaps) > 0 {
+			good = min(good, gaps[0].Sample)
+			if req.Strict && end == "complete" {
+				end = "gap: " + gaps[0].Why
+			}
+		}
+		if !fixed {
+			h.Set("X-End", end)
+			h.Set("X-Samples", strconv.FormatUint(sent, 10))
+			h.Set("X-Good-Samples", strconv.FormatUint(good, 10))
+			h.Set("X-Lost-Samples", strconv.FormatUint(lost, 10))
+		}
+		s.log.Info("iq client left", "client", r.RemoteAddr, "end", end, "samples", sent, "lost_samples", lost, "gaps", len(gaps))
+	}()
 	rc := http.NewResponseController(w)
-	if rc.Flush() != nil {
+	write := func(b []byte) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if _, err := w.Write(b); err != nil {
+			end = "the client left"
+			return false
+		}
+		sent += uint64(len(b) / st.Bytes)
+		return true
+	}
+	if !write(first) || rc.Flush() != nil {
 		return
 	}
-	s.log.Info("iq client connected", "client", r.RemoteAddr, "radio", st.Radio, "freq", st.Center, "rate", st.Rate, "format", st.Format)
-	defer func() { s.log.Info("iq client left", "client", r.RemoteAddr, "dropped_samples", st.Dropped()) }()
-	idle := time.NewTimer(30 * time.Second)
+	idle := time.NewTimer(patience)
 	for {
-		idle.Reset(30 * time.Second)
+		idle.Reset(patience)
 		select {
 		case <-r.Context().Done():
-			return
-		case <-end:
+			end = "the client left"
 			return
 		case <-idle.C: // the radio went away or moved elsewhere
+			end = "no samples"
 			return
-		case b := <-st.C:
-			_ = rc.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if _, err := w.Write(b); err != nil {
+		case b, ok := <-st.C:
+			if !ok {
+				end = "complete"
+				return
+			}
+			if !write(b) {
 				return
 			}
 		}

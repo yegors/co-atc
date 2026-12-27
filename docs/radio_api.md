@@ -23,25 +23,68 @@ curl -sN 'http://radio02:8000/api/iq?freq=128.8e6&rate=48000&format=cf32' > slic
 | `rate` | Samples/s, a multiple of 1000 with no prime factors above 5 once divided by 500. Default: the radio's full rate |
 | `format` | `cs16` (default), `cs8`, `cu8`, `cf32`; interleaved I/Q, little-endian |
 
-- Response headers give the truth: `X-Center-Freq`, `X-Sample-Rate`, `X-Format`, `X-Radio`.
+| `seconds` | End after this much signal (counted in samples). Default: never |
+| `strict` | `1`: end at the first missing sample |
+| `scale` | Multiply samples by this, or `auto`. Default 1 |
+
+- Response headers give the truth: `X-Center-Freq`, `X-Sample-Rate`, `X-Format`, `X-Radio`, `X-Scale`, `X-Start-Time`, `X-Start-Accuracy`.
+- **8-bit slices of quiet signals need `scale=auto`.** A narrow slice holds little of the radio's power, often less than one step of `cu8` or `cs8`: every byte is then 128 or 0. `auto` looks at the signal for 50 ms and picks a power of two that lifts the noise to a few steps, with about 30 dB of room above. Divide by `X-Scale` to compare levels. `cs16` and `cf32` do not need it.
+
+### Missing samples
+
+A sample goes missing when the client is too slow, when this computer is too busy, or when the radio skips it, which radios do without telling. The last kind is found by comparing the number of samples with the clock. Losses under 0.5 ms cannot be told from delays.
+
+- **`strict=1`** ends the stream there. With `seconds`, the length is announced in `Content-Length`, so an early end is an error in any client (curl: exit code 18), and a complete file has no known loss. The last piece arrives 1.5 s late, because the check needs that long.
+- Without `Content-Length`, trailers follow the data (curl shows them with `-D-`): `X-End` (why it ended), `X-Samples`, `X-Good-Samples` (before the first gap), `X-Lost-Samples`.
+- A skip inside the radio is noticed 1 to 1.5 s later. In an endless strict stream, keep only `X-Good-Samples`; that count errs up to 0.25 s on the early side.
+- `/api/radios` counts `lost_samples` (this computer) and `skipped_samples` (the radio) in `health`.
+
+### Time
+
+`X-Start-Time` is the UTC time at which the first sample was at the antenna. Sample n was taken n / `X-Sample-Rate` seconds later. The filter delay of slices is accounted for.
+
+- `X-Start-Accuracy` is the worst case in seconds against UTC: the kernel's own bound for the computer's clock, plus 2 ms for USB. It grows to about 1 s between updates from the time server. The real error is usually far smaller: 3 to 9 ms against five time servers on 2026-12-26. `unknown` means the clock is not synchronised.
+- Between streams from this machine the clock error cancels. The same aircraft messages through the Airspy and the RTL-SDR agreed within 0.45 ms.
+- Over long streams the radio's own clock drifts: 20 ppm is 1.2 ms per minute.
+
+### Notes
+
 - About 80% of a slice's rate is flat; the edges roll off.
 - A client that reads too slowly loses samples; nobody else is affected. Full Airspy `cs16` needs 320 Mbit/s, full HackRF `cs8` about 280 Mbit/s, so prefer a slice.
 - If the radio is retuned away from a slice, the stream pauses and closes after 30 s. A full-rate stream keeps going at the new frequency, so watch `/api/radios` or hold a reservation.
 
 **rtl_tcp** works with GQRX, SDR++ and GNU Radio: Airspy on port 1234, HackRF 1235, RTL-SDR 1236. Each client tunes on its own inside the radio's window. Tuning outside it moves the radio. Gain commands are ignored.
 
+## Recordings on this machine
+
+For anything the network is too slow for. Files stay until deleted.
+
+```bash
+curl -X POST http://radio02:8000/api/recordings -d '{"radio":"airspy","seconds":60,"strict":true}'
+curl http://radio02:8000/api/recordings                      # all, with space used
+curl -OJ http://radio02:8000/api/recordings/ID/data          # samples; -C - resumes
+curl http://radio02:8000/api/recordings/ID > ID.json         # description
+curl -X POST http://radio02:8000/api/recordings/ID/stop      # end early, keep
+curl -X DELETE http://radio02:8000/api/recordings/ID         # stops it if running
+```
+
+- The request takes the parameters of `/api/iq` as JSON; `seconds` is required.
+- The description, also saved as `ID.json` beside the samples in `data/recordings`, holds start time and accuracy, centre, rate, format, scale, gains, ppm, antenna, lost samples, each gap with its place and cause, and changes to the radio's tuning or gain meanwhile.
+- `state`: `recording`, `complete`, `stopped`, `gap` (strict; the file ends before the gap), `interrupted` (co-atc was killed), `failed`.
+- A recording that would not fit is refused. The limit for all is 50 GB, `max_gb` under `/api/settings/recordings`; 10 GB of disk always stay free. A full Airspy window is 2.4 GB per minute.
+- Reserve the radio if nobody may retune it meanwhile.
+
 ## Tune a radio
 
 ```bash
 curl -X POST http://radio02:8000/api/radios/airspy/reservation -d '{"who":"weather-sat","minutes":30}'
 curl -X PATCH http://radio02:8000/api/radios/airspy -d '{"who":"weather-sat","freq":137500000,"rate":2500000}'
-curl -X DELETE http://radio02:8000/api/radios/airspy/reservation   # when done
+curl -X DELETE http://radio02:8000/api/radios/airspy/reservation -d '{"who":"weather-sat"}'   # when done; or ?who=
 ```
 
-- While reserved, only the same `who` can retune; others get status 409. When it ends, the radio returns to its previous settings.
+- While reserved, only the same `who` can retune or release it; others get status 409. When it ends, the radio returns to its previous settings.
 - `PATCH` accepts `enabled`, `freq`, `rate`, `gains` (`{"lna":8}`), `ppm`, `label`, `antenna`, `tcp_port`, and `vfo`: `{freq, mode, width, squelch, step}`, the dial the web console remembers for this radio. Setting `vfo` changes nothing on the radio itself.
 - `GET /api/radios` lists each radio's limits (`caps`), settings and health. `missing` above 0 means the USB bus is losing samples.
-- `/api/iq` with `seconds=10` ends by itself and downloads as a file.
 - There is no transmit function, and antenna power (bias tee) is always off.
 
 ## Receivers and audio
@@ -55,10 +98,29 @@ curl -X DELETE http://radio02:8000/api/radios/airspy/reservation   # when done
 
 - `GET /api/aircraft`: everything in range. Missing fields are unknown, not zero. Units: feet, knots, ft/min, nautical miles, degrees (`track` true, `heading` magnetic).
 - `GET /api/aircraft/{hex}`: one aircraft with its whole `path`: `[unix seconds, lat, lon, altitude, ground speed]`, and its `phases` so far: `{at, phase, runway}`. `distance` and `bearing` are from the antenna, not the airport.
+- `age` in both: seconds since each value was received, by field name; `position` is `lat` and `lon`. Values disappear after 60 s. Position, callsign, squawk and version stay while the aircraft is listed, so check their age. The live WebSocket sends no ages.
+- `link`: how the position came. `adsb`; `tisb` or `adsr`, repeated by a ground station; `mode_s`, no position sent; `mlat` or `internet`, only from the internet source. A `hex` starting with `~` is not a real aircraft address.
+- `nic`, `nac_p`, `sil`: position integrity, accuracy and integrity level as transmitted. `version`: 0, 1 or 2 of the ADS-B standard; absent until heard, and `nic` is then worked out as for version 0.
+- `wind`: `{dir, kt, temp_c, at}`, direction true, measured by this aircraft: track, ground speed, heading and true airspeed received within 5 s of each other, in straight flight. Temperature from Mach and true airspeed, from Mach 0.4 up.
+- `GET /api/winds?minutes=30&nm=100`: `aircraft` with a current wind, and `levels`, the profile by pressure altitude (1,000 ft layers, 2,000 ft above 10,000): `dir`, `kt`, `temp_c`, `samples`, `aircraft`, `age_s` of the newest, `spread_kt`, and `dropped` samples that disagreed. One sample per aircraft every 20 s, kept for 2 hours.
 - `phase`: `parked`, `taxi`, `takeoff`, `climb`, `departure`, `cruise`, `enroute`, `arrival`, `approach`, `landed`, `new`. `runway` is set when known.
 - `GET /api/events?limit=&before=&q=`: take-offs, landings, go-arounds, emergencies. `inferred` means concluded from the path, not received directly.
 - `GET /api/status`, `/api/area` (airport, runways, navaids), `/api/weather`, `/api/weather/nearby` (other airports' reports, with position and flight category).
+- `/api/area`, navaids: `outages`, from notices: `{notam, part, from, to, estimated, permanent, active, text}`. `part` matters: a VOR-DME with its VOR out may still have its DME. Only notices filed under the home airport are read, so no entry does not prove that a beacon works. `notams_at` says when they were read; without it nothing is known.
 - Beast format on TCP port 30005, for programs that expect readsb or dump1090.
+
+### Messages of the last 24 hours
+
+Every message as received, including those of aircraft not shown.
+
+```bash
+curl -o encounter.beast 'http://radio02:8000/api/messages?from=2026-12-26T23:10:00Z&to=2026-12-26T23:20:00Z&hex=c08497'
+curl 'http://radio02:8000/api/messages?format=jsonl'         # last 10 minutes: at, hex, signal (dBFS), data
+```
+
+- Beast has no field for a date. By default its 48-bit time is the UTC time of day as Radarcape receivers send it: upper 18 bits seconds since midnight, lower 30 bits nanoseconds. With `clock=12mhz` it is the usual 12 MHz counter, 0 at `X-Start-Time`.
+- The level byte is the amplitude, 255 = full scale. `jsonl` has the finer value, in half dB.
+- An export that fails half way breaks the connection rather than looking complete.
 
 ## Transmissions
 

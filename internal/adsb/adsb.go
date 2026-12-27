@@ -67,7 +67,7 @@ func (r *Receiver) Run(ctx context.Context) {
 		r.status.Radio = id
 		r.mu.Unlock()
 		r.log.Info("ADS-B source", "radio", id)
-	}, func(iq []complex64) {
+	}, func(iq []complex64, at time.Time) {
 		if pend == nil {
 			pend = pool.Get().([]complex64)[:0]
 		}
@@ -76,7 +76,7 @@ func (r *Receiver) Run(ctx context.Context) {
 			return
 		}
 		select {
-		case queue <- block{pend, time.Now()}:
+		case queue <- block{pend, at.Add(time.Duration(len(iq)) * time.Second / modes.Rate)}:
 		default:
 			r.mu.Lock()
 			r.status.Dropped += uint64(len(pend))
@@ -124,7 +124,9 @@ func (r *Receiver) Run(ctx context.Context) {
 // encode writes one message in the Beast binary format: escape, type, 48-bit
 // time at 12 MHz, signal level, message; escapes inside are doubled. Described
 // at https://wiki.jetvision.de/wiki/Mode-S_Beast:Data_Output_Formats.
-func encode(f modes.Frame) []byte {
+func encode(f modes.Frame) []byte { return beast(f, f.Sample*5) } // 2.4 MHz to 12 MHz
+
+func beast(f modes.Frame, ts uint64) []byte {
 	kind := byte('2')
 	if len(f.Data) == 14 {
 		kind = '3'
@@ -136,7 +138,6 @@ func encode(f modes.Frame) []byte {
 		}
 		out = append(out, b)
 	}
-	ts := f.Sample * 5 // 2.4 MHz to 12 MHz
 	for s := 40; s >= 0; s -= 8 {
 		put(byte(ts >> s))
 	}

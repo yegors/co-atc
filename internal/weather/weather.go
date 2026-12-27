@@ -31,6 +31,7 @@ type Report struct {
 	Visible  any       `json:"visibility,omitempty"`
 	TAF      string    `json:"taf,omitempty"`
 	NOTAMs   []string  `json:"notams,omitempty"`
+	NOTAMsAt time.Time `json:"notams_at,omitzero"` // when they were last read
 }
 
 type Service struct {
@@ -66,6 +67,9 @@ func (s *Service) Run(ctx context.Context) {
 		if ident := s.Airport(); ident != at || time.Now().After(next) && ident != "" {
 			at = ident
 			r := Report{Airport: ident}
+			if old := s.Report(); old.Airport == ident { // kept if the service does not answer
+				r.NOTAMs, r.NOTAMsAt = old.NOTAMs, old.NOTAMsAt
+			}
 			next = time.Now().Add(10 * time.Minute)
 			if ident != "" {
 				if err := r.fetch(ctx); err != nil {
@@ -198,8 +202,8 @@ func (r *Report) fetch(ctx context.Context) error {
 	}
 	// Notices are a bonus from an undocumented service; failure is not an error.
 	var n any
-	if get(ctx, "https://node.windy.com/airports/notams/"+url.PathEscape(r.Airport), &n) == nil {
-		r.NOTAMs = texts(n)
+	if get(ctx, "https://node.windy.com/airports/notams/"+url.PathEscape(r.Airport), &n) == nil && n != nil {
+		r.NOTAMs, r.NOTAMsAt = texts(n), time.Now()
 	}
 	r.Fetched = time.Now()
 	return nil

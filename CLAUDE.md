@@ -18,9 +18,9 @@ The web files are built into the binary, so UI changes need a build too. There i
 |---|---|
 | `internal/usb`, `internal/sdr` | Linux USB access; one driver per radio |
 | `internal/dsp` | FFT, channelizer, demodulators, squelch |
-| `internal/radio` | device manager, receivers, spectrum, raw IQ, rtl_tcp |
-| `internal/modes`, `internal/adsb` | 1090 MHz demodulator and message decoding; connecting it to a radio; Beast output |
-| `internal/traffic` | live picture of aircraft, position checks, track thinning |
+| `internal/radio` | device manager, receivers, spectrum, raw IQ, recordings, sample clock, rtl_tcp |
+| `internal/modes`, `internal/adsb` | 1090 MHz demodulator and message decoding; connecting it to a radio; Beast output; 24 h message log |
+| `internal/traffic` | live picture of aircraft, position checks, track thinning, winds |
 | `internal/atc` | phases, runways, events, finding callsigns in speech |
 | `internal/comms` | transmission log, replay, transcription |
 | `internal/assistant` | bridge to the OpenAI Realtime API |
@@ -37,6 +37,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 - Nothing that handles live data may wait for a client, the disk or the internet. Queues are bounded and drop.
 - Distances for ATC logic are from the airport. `Aircraft.Distance` is from the antenna, which stands elsewhere.
 - Interface colours: green active, cyan set by crew, amber caution, red warning, magenta predicted.
+- Never hide missing samples: whoever passes samples on must pass on gaps too (`gap` of a tap).
 - Unknown is `nil`, never zero. Every value has a receive time.
 - Receive only. No transmit code; bias tee stays off.
 - Do not copy code from GPL projects. Credit ideas in a comment and in CREDITS.md.

@@ -10,6 +10,11 @@ Database of aircraft metadata (registration, type code, manufacturer, etc.) used
 *   **Source**: [wiedehopf/tar1090-db](https://github.com/wiedehopf/tar1090-db)
 *   **Format**: Semicolon-separated CSV (Hex;Registration;Type;...)
 
+### `wmm.cof`
+Coefficients of the World Magnetic Model 2025, valid until 2030, for converting magnetic headings to true.
+
+*   **Source**: [NOAA NCEI](https://www.ncei.noaa.gov/products/world-magnetic-model) (public domain)
+
 ### `airlines.dat`
 Database of airline operators including ICAO/IATA codes, callsigns, and country of origin. used for flight number matching and operator identification.
 

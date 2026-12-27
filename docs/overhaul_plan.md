@@ -230,4 +230,11 @@ Learned on the way:
 - **Radios** is a receiver console. Each radio keeps its own dial, mode, filter, squelch and step. New modes: USB, LSB, CW; FM broadcast in 48 kHz.
 - **Fixed:** the ATC logic measured from the antenna instead of the airport, so many take-offs were missed; landings concluded and then seen were told twice.
 
+**2026-12-27: requests from the True Horizon project**
+
+- IQ streams that admit their gaps, with start times; recordings; 24 h of raw messages; ages and quality of aircraft values; navaid outages; winds aloft.
+- **Measured:** blocks from all three radios arrive within 0.3 ms of a steady clock, which gives start times to about 0.5 ms relative, and reveals samples the HackRF skips at 18 and 20 MS/s. None are skipped at 17.28.
+- **HackRF gain**, against LNA 40 / VGA 34: 10 and 20 dB less gives the same signal-to-noise on steady signals within 1 dB; 30 dB less costs about 1 dB.
+- **Not seen on the air here:** TIS-B and ADS-R; those are covered by tests only.
+
 **Not done:** runs of 24 hours and 7 days; recovery from unplugging a radio; comparison with `rtl_airband` on the same recording; the assistant and transcription against the real OpenAI service; internet audio streams; Prometheus metrics and an OpenAPI description.

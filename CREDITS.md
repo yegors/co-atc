@@ -12,7 +12,7 @@ All code here is our own. These projects were studied for how the hardware behav
 
 **Specifications:** J. Sun, [The 1090 Megahertz Riddle](https://mode-s.org/1090mhz/); ICAO Annex 10 Volume IV; [Mapbox Vector Tile 2.1](https://github.com/mapbox/vector-tile-spec).
 
-**Data built in:** aircraft register from [tar1090-db](https://github.com/wiedehopf/tar1090-db); airports, runways, frequencies and navaids from [OurAirports](https://ourairports.com/data/) (public domain); airlines from [OpenFlights](https://openflights.org/data) (ODbL).
+**Data built in:** aircraft register from [tar1090-db](https://github.com/wiedehopf/tar1090-db); airports, runways, frequencies and navaids from [OurAirports](https://ourairports.com/data/) (public domain); magnetic variation from the [World Magnetic Model 2025](https://www.ncei.noaa.gov/products/world-magnetic-model) (NOAA, public domain); airlines from [OpenFlights](https://openflights.org/data) (ODbL).
 
 **Font:** [B612](https://github.com/polarsys/b612), made for Airbus cockpit displays (SIL Open Font License 1.1, `web/fonts/OFL.txt`).
 
