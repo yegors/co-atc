@@ -2,13 +2,17 @@ package server
 
 import (
 	"compress/gzip"
+	"context"
+	"encoding/json"
 	"io"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/yegors/co-atc/internal/assistant"
 	"github.com/yegors/co-atc/internal/radio"
 	"github.com/yegors/co-atc/internal/traffic"
 )
@@ -113,6 +117,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		return out, err
 	})
+	mux.HandleFunc("GET /api/assistant", s.assistant)
 	get("/api/settings", func(*http.Request) (any, error) { return a.Settings(), nil })
 	mux.HandleFunc("PATCH /api/settings/{section}", func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -127,6 +132,37 @@ func (s *Server) routes(mux *http.ServeMux) {
 		v, err := a.ImportKey()
 		reply(w, v, err)
 	})
+}
+
+// assistant carries one conversation; see package assistant for the messages.
+func (s *Server) assistant(w http.ResponseWriter, r *http.Request) {
+	ctx, stop := context.WithCancel(r.Context())
+	defer stop()
+	in := make(chan assistant.Request, 256)
+	c, gone := s.socket(w, r, func(b []byte) {
+		var q assistant.Request
+		if json.Unmarshal(b, &q) == nil {
+			select {
+			case in <- q:
+			case <-ctx.Done():
+			}
+		}
+	})
+	if c == nil {
+		return
+	}
+	defer c.Close()
+	go func() { <-gone; stop() }()
+	var mu sync.Mutex
+	reply := func(v assistant.Reply) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = c.SetWriteDeadline(time.Now().Add(writeWait))
+		_ = c.WriteJSON(v)
+	}
+	if err := s.app.Converse(ctx, in, reply); err != nil {
+		reply(assistant.Reply{Type: "error", Text: err.Error()})
+	}
 }
 
 // snapshot is what a new live client needs before changes make sense.

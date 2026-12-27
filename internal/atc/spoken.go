@@ -62,6 +62,20 @@ func tokens(text string) []string {
 	return out
 }
 
+// shortName drops the words crews leave out: Porter Airlines says "Porter".
+func shortName(name string) string {
+	t := tokens(name)
+	for len(t) > 1 {
+		switch t[len(t)-1] {
+		case "air", "airlines", "airline", "airways", "lines", "inc", "ltd":
+			t = t[:len(t)-1]
+			continue
+		}
+		break
+	}
+	return strings.Join(t, " ")
+}
+
 // Mentioned returns the aircraft named in a transcript: an airline's radio
 // name followed by the flight number, or a registration spelled out.
 func Mentioned(text string, list []traffic.Aircraft) (hex []string) {
@@ -86,7 +100,7 @@ func Mentioned(text string, list []traffic.Aircraft) (hex []string) {
 			l, _ := ref.AirlineOf(a.Callsign)
 			number := strings.TrimLeft(a.Callsign[3:], "0")
 			for _, name := range []string{l.Radio, l.Name} {
-				name = strings.Join(tokens(name), " ")
+				name = shortName(name)
 				if name != "" && strings.Contains(said, " "+name+" "+number+" ") {
 					hex = append(hex, a.Hex)
 					break

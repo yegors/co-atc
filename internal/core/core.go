@@ -151,8 +151,15 @@ func (a *App) useStation(s Station) error {
 		at = traffic.Station{Lat: *s.Lat, Lon: *s.Lon}
 	}
 	a.Traffic.SetStation(at)
+	logic := atc.NewLogic(area.Home)
 	a.mu.Lock()
-	a.area, a.logic, a.runways = area, atc.NewLogic(area.Home), []atc.RunwayUse{}
+	same := a.logic == nil // not a move to another airport
+	a.mu.Unlock()
+	if past, err := a.History.Events(0, 200, ""); err == nil && same {
+		logic.Recall(past)
+	}
+	a.mu.Lock()
+	a.area, a.logic, a.runways = area, logic, logic.Runways(time.Now())
 	a.mu.Unlock()
 	return nil
 }

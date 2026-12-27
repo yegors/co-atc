@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 
 func main() {
 	listen := flag.String("listen", ":8000", "address to serve on")
+	secure := flag.String("listen-tls", ":8443", "address for HTTPS with a self-made certificate, needed for microphones; empty = off")
 	data := flag.String("data", "data", "directory for the database")
 	debug := flag.Bool("debug", false, "log more")
 	flag.Parse()
@@ -29,13 +31,13 @@ func main() {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	if err := run(*listen, *data, log); err != nil {
+	if err := run(*listen, *secure, *data, log); err != nil {
 		log.Error("co-atc stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(listen, data string, log *slog.Logger) error {
+func run(listen, secure, data string, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := os.MkdirAll(data, 0o755); err != nil {
@@ -57,6 +59,15 @@ func run(listen, data string, log *slog.Logger) error {
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(ln) }()
+	if secure != "" {
+		if cert, err := certificate(data); err != nil {
+			log.Warn("HTTPS is off", "error", err)
+		} else if tl, err := tls.Listen("tcp", secure, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}}); err != nil {
+			log.Warn("HTTPS is off", "error", err)
+		} else {
+			go func() { _ = srv.Serve(tl) }()
+		}
+	}
 	log.Info("co-atc ready", "listen", listen)
 
 	select {

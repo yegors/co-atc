@@ -169,6 +169,7 @@ func TestMentioned(t *testing.T) {
 		{Hex: "1", Callsign: "ACA1174", Airline: "Air Canada"},
 		{Hex: "2", Callsign: "JZA435", Airline: "Jazz"},
 		{Hex: "3", Callsign: "CGABC", Airframe: ref.Airframe{Reg: "C-GABC"}},
+		{Hex: "5", Callsign: "POE664", Airline: "Porter Airlines"},
 		{Hex: "4", Callsign: "ACA117", Airline: "Air Canada"},
 	}
 	for text, want := range map[string][]string{
@@ -178,6 +179,7 @@ func TestMentioned(t *testing.T) {
 		"Golf Alpha Bravo Charlie, squawk one two zero zero":                {"3"},
 		"Charlie Golf Alpha Bravo Charlie report downwind":                  {"3"},
 		"Air Canada one one seven, good evening":                            {"4"},
+		"Porter six sixty-four, descend five thousand":                      {"5"},
 		"Taxi via Alpha, Bravo, Charlie, hold short":                        nil,
 		"": nil,
 	} {

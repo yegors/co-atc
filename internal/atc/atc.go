@@ -413,6 +413,15 @@ func (l *Logic) used(runway, hex, kind string, now time.Time) {
 	l.uses = append(l.uses, use{runway, hex, kind, now})
 }
 
+// Recall restores runway use from stored events after a restart.
+func (l *Logic) Recall(events []history.Event) {
+	for _, e := range events {
+		if e.Runway != "" && (e.Kind == "landing" || e.Kind == "takeoff") {
+			l.uses = append(l.uses, use{e.Runway, e.Hex, e.Kind, e.At})
+		}
+	}
+}
+
 // Runways returns the ends in use, busiest first. Older evidence counts less:
 // half as much every 20 minutes.
 func (l *Logic) Runways(now time.Time) []RunwayUse {

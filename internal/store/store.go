@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -37,6 +38,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("open settings %s: %w", path, err)
 	}
+	_ = os.Chmod(path, 0o600) // it holds API keys
 	return &Store{db}, nil
 }
 

@@ -31,6 +31,10 @@ type Audio struct {
 // AudioFrame is the number of samples in one Audio.
 const AudioFrame = dsp.AudioRate / 50
 
+// settling is how long, in milliseconds, a receiver stays silent after moving
+// to a radio. Without it the squelch opens on plain noise.
+const settling = 1200
+
 // Receiver demodulates one frequency from whichever radio covers it.
 type Receiver struct {
 	mu     sync.Mutex
@@ -41,6 +45,7 @@ type Receiver struct {
 	detach func()
 
 	pcm      []float32
+	age      int // milliseconds since it was attached
 	anyOpen  bool
 	wasOpen  bool
 	lastOpen time.Time
@@ -76,6 +81,7 @@ func (rx *Receiver) attach(r *Radio) {
 	rx.radio, rx.detach = r, nil
 	rx.voice = dsp.NewVoice(rx.cfg.Mode, rx.cfg.Squelch)
 	rx.noise = dsp.NoiseMeter{}
+	rx.age = 0
 	cfg := rx.cfg
 	changed := rx.wasOpen
 	rx.wasOpen = false
@@ -112,7 +118,13 @@ func (rx *Receiver) attach(r *Radio) {
 func (rx *Receiver) samples(z []complex64) {
 	rx.mu.Lock()
 	var open bool
+	had := len(rx.pcm)
 	rx.pcm, open = rx.voice.Process(z, rx.pcm)
+	if rx.age < settling { // the noise level is not known yet
+		rx.age++
+		open = false
+		clear(rx.pcm[had:])
+	}
 	rx.anyOpen = rx.anyOpen || open
 	if len(rx.pcm) < AudioFrame {
 		rx.mu.Unlock()

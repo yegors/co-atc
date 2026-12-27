@@ -2,42 +2,87 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>co-atc radios</title>
-<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0c1315">
+<title>co-atc</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%235ed68c' d='M12 1c1 0 1.6 1.6 1.6 3.4v4.8L23 16.200v2.300L13.600 15.700v5.100l3 2.400H7.400l3-2.400v-5.100L1 18.500v-2.300l9.400-7V4.400C10.400 2.600 11 1 12 1Z'/></svg>">
 <link rel="stylesheet" href="style.css">
-<script type="module" src="app.js"></script>
+<script type="module" src="js/app.js"></script>
 </head>
-<body>
-<header>
-  <h1>co-atc</h1>
-  <nav id="radios" aria-label="Radios"></nav>
-  <label class="volume">Volume <input id="volume" type="range" min="0" max="1.5" step="0.01" value="0.8"></label>
-  <span id="link" role="status">connecting</span>
+<body data-view="airspace">
+<header id="bar">
+  <a id="brand" href="#airspace">co-atc <b id="station"></b></a>
+  <nav id="nav" aria-label="Main"></nav>
+  <div id="ops">
+    <dl class="rwy" title="Runways in use, worked out from the traffic">
+      <div><dt>Landing</dt><dd id="rwy-arr">–</dd></div>
+      <div><dt>Departing</dt><dd id="rwy-dep">–</dd></div>
+    </dl>
+    <button id="wx" type="button" popovertarget="wx-pop" hidden><span id="wx-wind"></span><span id="wx-qnh"></span><span id="wx-cat"></span></button>
+    <time id="utc-wrap" title="UTC"><span id="utc"></span>Z</time>
+    <span id="health" role="status"><i></i><span></span></span>
+  </div>
 </header>
+<div id="wx-pop" class="pop" popover></div>
 
-<main>
-  <section id="scope" aria-label="Spectrum">
+<main id="airspace">
+  <canvas id="map" tabindex="0" aria-label="Map of aircraft. The list on the right has the same aircraft."></canvas>
+
+  <aside id="left" class="panel" aria-label="Radio">
+    <div class="head"><h2>Radio</h2><label class="volume" title="Volume"><span class="sr">Volume</span><input id="volume" type="range" min="0" max="1.5" step="0.01"></label></div>
+    <div id="channels"></div>
+    <div class="bar-row">
+      <div id="log-tabs" role="tablist"><button type="button" role="tab" data-tab="said" aria-selected="true">Transmissions</button><button type="button" role="tab" data-tab="happened" aria-selected="false">Movements</button></div>
+      <input id="log-search" type="search" placeholder="Search" aria-label="Search the log">
+    </div>
+    <p id="log-empty" class="empty"></p>
+    <ol id="log"></ol>
+  </aside>
+  <button id="fold-left" class="folder" type="button" aria-label="Radio panel" aria-controls="left"></button>
+
+  <aside id="right" class="panel" aria-label="Aircraft">
+    <div class="head"><input id="search" type="search" placeholder="Search callsign, type, squawk, phase" aria-label="Search aircraft"></div>
+    <section id="card" hidden></section>
+    <p id="no-aircraft" class="empty" hidden></p>
+    <div id="strips"></div>
+  </aside>
+  <button id="fold-right" class="folder" type="button" aria-label="Aircraft panel" aria-controls="right"></button>
+
+  <section id="ask" aria-label="Assistant" hidden>
+    <div id="ask-log" aria-live="polite"></div>
+    <form><input id="ask-text" autocomplete="off" placeholder="Ask about the traffic" aria-label="Question"><button id="talk" type="button" class="tool" title="Hold to talk" aria-label="Hold to talk"></button><button id="ask-send" class="tool" title="Send" aria-label="Send"></button></form>
+  </section>
+  <div id="map-tools"></div>
+  <div id="layers" class="pop" popover></div>
+  <p id="credit"><a href="https://openfreemap.org" target="_blank" rel="noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></p>
+  <div id="welcome" hidden><h2>Which airport is this?</h2><p>co-atc needs your airport to work out runways, arrivals and departures.</p><a class="button primary" href="#settings">Choose the airport</a></div>
+</main>
+
+<main id="radios">
+  <div id="radio-cards"></div>
+  <section id="bench" aria-label="Spectrum">
     <form id="tune">
-      <label>Tune <input id="freq" inputmode="decimal" autocomplete="off" placeholder="118.350"> MHz</label>
-      <select id="mode" aria-label="Mode"><option value="am">AM</option><option value="nfm">NFM</option><option value="wfm">WFM</option></select>
-      <label>Squelch <input id="squelch" type="number" min="0" max="40" step="1" value="6"> dB</label>
-      <button>Listen</button>
-      <button type="button" id="center" title="Move the radio so this frequency is in the middle">Center radio</button>
-      <button type="button" id="save" disabled>Save receiver</button>
+      <label class="freq-in"><span class="sr">Frequency</span><input id="freq" inputmode="decimal" autocomplete="off" placeholder="118.350"> MHz</label>
+      <select id="mode" aria-label="Mode"><option value="am">AM</option><option value="nfm">Narrow FM</option><option value="wfm">Wide FM</option></select>
+      <label>Squelch <input id="squelch" type="number" min="0" max="40" value="6"> dB</label>
+      <button class="primary">Listen</button>
+      <button type="button" id="center" title="Move the radio so this frequency is in the middle">Center radio here</button>
       <output id="cursor"></output>
     </form>
-    <div id="view">
-      <canvas id="spectrum"></canvas>
-      <canvas id="waterfall"></canvas>
-      <canvas id="overlay"></canvas>
-      <p id="notice"></p>
+    <div id="scope" title="Click to listen. Drag to move the radio.">
+      <canvas id="spectrum"></canvas><canvas id="waterfall"></canvas><canvas id="overlay"></canvas>
+      <p id="scope-notice"></p>
     </div>
-    <div id="controls"></div>
+    <div id="bench-controls"></div>
   </section>
-
-  <aside id="receivers" aria-label="Receivers"></aside>
+  <aside id="rx" aria-label="Receivers">
+    <div class="head"><h2>Receivers</h2><button id="add-rx" type="button">Add receiver</button></div>
+    <ul id="rx-rows"></ul>
+  </aside>
 </main>
-<div id="toast" role="alert"></div>
+
+<main id="settings"><div id="settings-forms"></div></main>
+<div id="toasts"></div>
 </body>
 </html>
