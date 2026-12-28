@@ -1,258 +1,213 @@
-# Co-ATC: Aircraft Monitoring System
+<div align="center">
 
-Co-ATC is an AI-enhanced system designed to monitor airspace activity, supporting (imaginary) ATC operations. It integrates real-time ADSB data (local or remote), streams ATC communications (local VHF radio or LiveATC) while leveraging AI to transcribe and interpret communications, track ATC instructions, and generate alerts for potential conflicts or non-compliance.
+# co-atc
 
-![Co-ATC Main Interface](docs/main_screen.png)
+**An air traffic station in one program.**<br>
+Plug in software-defined radios, open a browser, and watch, hear and read the airspace around your airport.
 
-![Co-ATC Main Interface - Aircraft Info](docs/main_screen2.png)
+[![Go 1.23+](https://img.shields.io/badge/Go-1.23%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Platform: Linux](https://img.shields.io/badge/platform-Linux-333?logo=linux&logoColor=white)](#requirements)
+[![License: MIT](https://img.shields.io/badge/license-MIT-4fe08a)](LICENSE)
 
-![Co-ATC Main Interface - Proximity Alerts](docs/main_screen3.png)
+[Features](#features) · [Quick start](#quick-start) · [Hardware](#hardware) · [API](docs/radio_api.md) · [Contributing](CONTRIBUTING.md)
 
-![Co-ATC Main Interface - AI ATC](docs/main_screen4.png)
+<img src="docs/images/airspace.webp" alt="Radar scope around Toronto Pearson with aircraft, tracks and data blocks, and cockpit instruments for a selected Airbus A330 on approach">
 
-![Co-ATC Main Interface - Map Styles](docs/main_screen5.png)
+</div>
 
-## What Co-ATC Does
+co-atc drives the radios itself, decodes aircraft positions, voice and data link messages, works out what every flight is doing, and serves it all as a live web interface and an open API.
 
-Co-ATC provides air traffic controllers and aviation enthusiasts with:
+- **One binary.** No readsb, rtl_airband, SoapySDR, ffmpeg, database server or web server to install.
+- **Real signals, not a feed.** Everything on the screen can come from your own antennas. Internet sources are optional extras.
+- **One radio, many jobs.** A single HackRF receives the whole airband: 129 voice channels and aircraft data link at the same time.
 
-- **Real-time Aircraft Tracking**: Live visualization of aircraft positions, flight paths, and telemetry data
-- **Interactive Map Interface**: Comprehensive airspace view with aircraft details, weather overlays, and runway information
-- **Use Local Data Sources**: Connects to your ADSB and [VHF band](https://github.com/rtl-airband/RTLSDR-Airband/pull/523) SDRs for mostly local (offline) tracking
-- **AI-Powered Voice Assistant**: Voice-based ATC assistant with comprehensive airspace knowledge and real-time context (OpenAI API key required)
-- **Audio Transcription**: Real-time transcription and analysis of ATC communications using AI (OpenAI API key required)
-- **Flight Phase Detection**: Automatic detection and tracking of aircraft flight phases (taxi, takeoff, departure, cruise, arrival, approach, touchdown)
-- **ATC Clearance Extraction**: AI-powered extraction and tracking of takeoff, landing, and approach clearances (OpenAI API key required)
-- **Aircraft Simulation**: Create and control simulated aircraft for training and testing scenarios
-- **Weather Integration**: Live METAR, TAF, and NOTAM data integration (using "stolen" Windy APIs - sorry!)
-- **Alert System**: Real-time notifications for aircraft status changes and potential issues (incomplete)
+> [!WARNING]
+> co-atc has no login. Run it on a network you trust, and never expose it to the internet. See [SECURITY.md](SECURITY.md).
 
-## Current State
+## Features
 
-Co-ATC is in semi-active development with core functionality implemented and operational. The system successfully processes real-time ADS-B data, provides interactive map visualization, transcribes ATC communications, and offers AI-powered assistance (airport advisory services). 
+### A controller's scope
 
-For detailed progress and implementation specifics, see [Project Specification and Progress](docs/project_progress.md).
+Tracks coloured by altitude, data blocks, flight phases, runways in use, take-offs, landings and go-arounds, all worked out from what your antenna receives. Select an aircraft for instruments, vertical profile, nearby traffic and its radio calls. Conflict warnings, predicted paths and a ruler are built in.
 
-### ⚠️ SECURITY WARNING
+The **sequence** lists who is on final, how far behind the one ahead, and who comes next. The **log** beside it keeps every transmission, with replay and optional transcription; aircraft named in a call are linked to the map.
 
-**DO NOT EXPOSE THIS APPLICATION TO THE INTERNET**
+![Satellite map with the arrival sequence on the right and the transcribed radio log of the arrivals channels](docs/images/sequence.webp)
 
-This application is designed for local use only and should never be made accessible from the internet. It has:
+<table>
+<tr>
+<td width="50%"><img src="docs/images/replay.webp" alt="Replay bar under a map with rain radar and airport weather"><br><b>Replay</b> any moment of the last 7 days, at up to 60 times the speed. Rain radar, airspace and airport weather are layers.</td>
+<td width="50%"><img src="docs/images/winds.webp" alt="Table of winds aloft by altitude, measured by aircraft"><br><b>Winds aloft</b>, measured by the aircraft themselves, from the ground to 42,000 ft.</td>
+</tr>
+<tr>
+<td><img src="docs/images/airport.webp" alt="Satellite picture of the airport with two aircraft on final approach and a list of movements"><br><b>Movements:</b> every take-off and landing with its runway. Maps: dark, light, satellite, FAA VFR and IFR charts.</td>
+<td><img src="docs/images/phone.webp" alt="The scope, an aircraft and the radio page on a phone"><br><b>On a phone</b> too: the same scope, instruments and radios.</td>
+</tr>
+</table>
 
-- **No authentication system** - Anyone with access can use all features
-- **No authorization controls** - All functionality is available to any user
-- **No security hardening** - Built for development and local use
-- **AI-generated codebase** - Has not undergone professional security review or testing
+### A receiver for the whole spectrum
 
-## Requirements
+The bar on top shows where every radio is, from 1.8 MHz to 6 GHz. Pick a radio to get its spectrum, waterfall and controls. AM, narrow and wide FM, USB, LSB and CW, with automatic squelch and noise reduction. FM stations show their name, song and multiplex; VOR and ILS beacons are identified and measured.
 
-- **Go 1.21 or higher** - To build the project
-- **ADS-B Data Source** - Access to ADS-B data (e.g., local `tar1090` server or external API)
-- **FFmpeg** - Audio processing for radio frequency streams (see installation instructions below)
-- **Modern Web Browser** - Chrome, Firefox, Safari, or Edge for the web interface
-- **OpenAI API Key** - Only needed for AI Advisory, radio transcriptions, and clearance extraction
+![Waterfall of the FM broadcast band with a station playing, its RDS text and spectra](docs/images/spectrum.webp)
 
-### Installing FFmpeg
+### Every airband channel at once
 
-#### Windows
-1. **Using Chocolatey** (recommended):
-   ```powershell
-   # Install Chocolatey if not already installed
-   Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
-   
-   # Install FFmpeg
-   choco install ffmpeg
-   ```
+One row per channel, with a timeline of who spoke when. Each colour is one transmitter, told apart by its tiny frequency error. Listen to any number of channels together, each with its own volume and solo. Radios given the job *Airband* place themselves to cover the most channels, and when several hear the same call, their signals are added up in phase.
 
-2. **Manual Installation**:
-   - Download FFmpeg from [https://ffmpeg.org/download.html#build-windows](https://ffmpeg.org/download.html#build-windows)
-   - Extract the archive to `C:\ffmpeg`
-   - Add `C:\ffmpeg\bin` to your system PATH environment variable
-   - Restart your command prompt/PowerShell
+![Airband console: spectrum of the whole airband, and a timeline of transmissions per channel](docs/images/airband.webp)
 
-#### Mac
-1. **Using Homebrew** (recommended):
-   ```bash
-   # Install Homebrew if not already installed
-   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-   
-   # Install FFmpeg
-   brew install ffmpeg
-   ```
+### Aircraft data link, with its meaning
 
-2. **Using MacPorts**:
-   ```bash
-   sudo port install ffmpeg
-   ```
+VDL mode 2 and ACARS: position reports, controller messages (CPDLC), arrival estimates, weather requests, engine and maintenance reports. Known formats are translated, guesses are marked as guesses, and the raw text is always beside them.
 
-#### Verify Installation
-After installation, verify FFmpeg is working:
+![List of decoded position reports, with one opened to show waypoints, wind, temperature and raw text](docs/images/datalink.webp)
+
+### ADS-B down to the last bit
+
+The live 1090 MHz feed with decoded values, reception per aircraft, and any message opened into its pulses, bits and fields.
+
+![Live Mode S messages, with one message shown as pulses, bits and named fields](docs/images/adsb.webp)
+
+### An API for your own projects
+
+Several programs can share each radio, along with the interface.
+
 ```bash
-ffmpeg -version
+# 48 kS/s of raw samples around 128.8 MHz, from whichever radio covers it
+curl -sN 'http://localhost:8000/api/iq?freq=128.8e6&rate=48000&format=cf32' > slice.cf32
+
+curl -s http://localhost:8000/api/aircraft      # everything in range
+curl -s http://localhost:8000/api/winds         # wind profile
 ```
 
-## Installation and Setup
+Raw IQ carries exact start times and reports every known gap. There are also recordings, audio, spectrum, events and 24 hours of raw messages, plus **rtl_tcp** for GQRX, SDR++ and GNU Radio, and **Beast** output for programs that expect readsb or dump1090. Full reference: [docs/radio_api.md](docs/radio_api.md).
 
-### Option 1: Download Pre-compiled Binaries
+### Optional AI
 
-The quickest way to get Co-ATC running is to download pre-compiled binaries from the releases page.
+- **Transcription** through OpenAI, or any server with a compatible API, including one on your own machine. Only speech is sent.
+- **Assistant:** ask about the traffic by text or voice.
 
-1. **Download the latest release** from [GitHub Releases](https://github.com/yegors/co-atc/releases)
-2. **Clone the repository** (required for assets and www folders):
-   ```bash
-   git clone https://github.com/yegors/co-atc.git
-   cd co-atc
-   ```
-3. **Extract the binary** to the project root directory
-4. **Proceed to Configuration** section below
+Both need a key that you supply. Without one, nothing is sent and everything else works.
 
-### Option 2: Build from Source
+## Quick start
 
-If you prefer to build from source or need to modify the code:
+### Requirements
 
-#### Windows
-```powershell
-# Clone the repository
+- Linux. co-atc talks to the kernel's USB interface directly.
+- [Go](https://go.dev/dl/) 1.23 or later, to build.
+- At least one [supported radio](#hardware). Without one, aircraft can come from the internet: **Setup → Aircraft reception**.
+
+### Build and run
+
+```bash
 git clone https://github.com/yegors/co-atc.git
 cd co-atc
+go build -o bin/co-atc ./cmd/co-atc
 
-# Install dependencies
-go mod download
+# let users of the plugdev group use the radios (once; then unplug and replug them)
+sudo cp deploy/99-co-atc.rules /etc/udev/rules.d/ && sudo udevadm control --reload
 
-# Build the application using the build script
-.\build_windows.ps1
+./bin/co-atc
 ```
 
-#### Mac
+Open <http://localhost:8000>, then:
+
+1. **Setup:** enter the ICAO code of your airport, such as `CYYZ`.
+2. **Radios:** turn on the radio with the 1090 MHz antenna and give it the job **ADS-B**. Aircraft appear within seconds.
+3. **Radios:** give the others the job **Airband** and add your channels. They tune themselves.
+
+Press <kbd>?</kbd> on the map for the keyboard shortcuts.
+
+<details>
+<summary><b>Command line options</b></summary>
+
+| Option | Default | |
+|---|---|---|
+| `-listen` | `:8000` | web interface and API |
+| `-listen-tls` | `:8443` | the same over HTTPS with a self-made certificate, which browsers require for the microphone |
+| `-data` | `data` | directory for settings, history and recordings |
+| `-debug` | off | more logging |
+
+Everything else is set in the browser and applies at once.
+</details>
+
+<details>
+<summary><b>Run as a service</b></summary>
+
+[deploy/co-atc.service](deploy/co-atc.service) is a systemd unit. It expects the program in `/opt/co-atc` and a user `co-atc`:
+
 ```bash
-# Clone the repository
-git clone https://github.com/yegors/co-atc.git
-cd co-atc
+sudo useradd --system --groups plugdev co-atc
+sudo install -D bin/co-atc /opt/co-atc/co-atc
+sudo cp deploy/co-atc.service /etc/systemd/system/
+sudo systemctl enable --now co-atc
+```
+</details>
 
-# Install dependencies
-go mod download
+<details>
+<summary><b>What is stored</b></summary>
 
-# Build the application using the build script (for macOS)
-./build_mac.sh
+| What | Where | How long |
+|---|---|---|
+| Settings, including API keys | `data/co-atc.db` | until changed |
+| Tracks, events, data link messages | `data/history.db` | 7 days |
+| Raw 1090 MHz messages | `data/messages` | 24 hours, 0.2 to 0.5 GB |
+| Raw IQ recordings, only on request | `data/recordings` | until deleted |
+
+Received voice stays in memory, about the last 50 minutes of speech, and is never written to disk.
+</details>
+
+## Hardware
+
+| Radio | Good for | Status |
+|---|---|---|
+| **HackRF One** | the whole airband and data link at once, 20 MHz wide | in daily use |
+| **Airspy R2** | airband with better sensitivity, 10 MHz wide | in daily use |
+| **RTL-SDR** (R820T, R860) | ADS-B, or a part of the airband | in daily use for ADS-B |
+| **RTL-SDR Blog V4** (R828D) | the same, and shortwave | works at VHF; shortwave is untested |
+
+Start with one RTL-SDR and a 1090 MHz antenna for aircraft, and add a second radio for voice. Use as many as you like. A few hard-won tips:
+
+- Give a HackRF at 20 MS/s its own USB controller. Sharing one with another radio costs samples; co-atc counts and shows the losses.
+- An FM band-stop filter helps wherever broadcast stations are strong.
+- With four radios and 130 channels, expect a load of about two processor cores.
+
+co-atc only receives. It contains no code to transmit, and antenna power (bias tee) is always off.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Radios
+    R1[RTL-SDR]
+    R2[HackRF]
+    R3[Airspy]
+  end
+  R1 & R2 & R3 --> D["USB drivers<br>and channelizer"]
+  D --> V["Voice<br>AM, FM, SSB"]
+  D --> A["ADS-B<br>Mode S"]
+  D --> L["Data link<br>VDL2, ACARS"]
+  V & A & L --> C["Live picture<br>phases, runways, log"]
+  C --> H[("History<br>7 days")]
+  C --> W["Web interface<br>and API"]
+  D -- raw IQ --> W
 ```
 
-#### Linux
+Everything is written in Go, and the interface is plain JavaScript on canvas without a build step. All decoders were written for this project; [CREDITS.md](CREDITS.md) names the projects, papers and data that made them possible. The design, its measurements and what is still missing are in [docs/overhaul_plan.md](docs/overhaul_plan.md).
+
+## Contributing
+
+Reports from other airports, countries and radios are especially useful: most testing so far was at one airport. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and send changes, and which details to leave out so that you do not publish where your antenna is.
+
 ```bash
-# Clone the repository
-git clone https://github.com/yegors/co-atc.git
-cd co-atc
-
-# Install dependencies
-go mod download
-
-# Build the application using the build script (auto-detects architecture)
-chmod +x ./build_linux.sh
-./build_linux.sh
+go vet ./... && go test ./...
 ```
 
-### 2. Configuration
+## Before you rely on it
 
-Copy the example configuration and customize for your environment:
+co-atc is for enthusiasts, learning and experiments. It is **not** certified for anything: never use it for navigation, separation or any other safety purpose. Rules on receiving, recording and sharing radio communications differ between countries; check yours.
 
-#### Windows
-```powershell
-# Copy example configuration
-copy configs\config.toml.example configs\config.toml
+## License
 
-# Edit configuration file
-notepad configs\config.toml
-```
-
-#### Mac/Linux
-```bash
-# Copy example configuration
-cp configs/config.toml.example configs/config.toml
-
-# Edit configuration file
-nano configs/config.toml
-```
-
-#### Essential Configuration Settings
-
-**Mandatory:**
-- `[adsb].source_type` - Choose one source mode:
-   - `tar1090` - base URL serving `aircraft.json`, `receiver.json`, `stats.json`
-   - `readsb-api` - readsb HTTP API endpoint (e.g. `http://host:30152/?all`)
-   - `readsb-file` - local readsb runtime files (auto-detected, optional `readsb_data_dir` override)
-   - `external-rapidapi` - external ADS-B API using `external_source_url` + API host/key
-   - `external-opensky` - OpenSky `/states/all` with optional OAuth2 client-credentials
-
-- For `external-opensky` + OAuth2:
-   - Set `opensky_auth_mode = "oauth2"`
-   - Set `opensky_oauth2_credentials_path` to a JSON file shaped as `{"clientId":"...","clientSecret":"..."}`
-
-**Optional but Recommended:**
-- `[station]` - Configure your airport/station location (Toronto CYYZ example provided)
-- `[[frequencies.sources]]` - Add your local radio frequencies for transcription (Toronto examples provided)
-- `transcription.openai_api_key` - Enable AI transcription features (features disabled if not provided)
-- `atc_chat.openai_api_key` - Enable AI voice assistant (features disabled if not provided)
-
-The configuration file contains comprehensive documentation for all settings with examples for Toronto Pearson (CYYZ). You can use these as templates for your own location and frequencies.
-
-**Note**: If OpenAI API keys are not provided, the application will start successfully but AI-powered features (transcription, post-processing, and voice assistant) will be disabled. Warning messages will be displayed during startup to indicate which features are unavailable.
-
-### 3. Run the Application
-
-```powershell
-# Run the built executable
-.\bin\co-atc.exe
-```
-
-The application will:
-- Start the web server (default: http://localhost:8080)
-- Begin processing ADS-B data
-- Initialize audio streaming and transcription services
-- Create daily SQLite database files automatically
-
-### 4. Access the Interface
-
-Open your web browser and navigate to `http://localhost:8080` to access the Co-ATC interface.
-
-## Key Features
-
-### Interactive Map (OpenLayers)
-- OpenLayers map engine with real-time aircraft rendering
-- Modular map architecture under `www/map/` (core, renderers, features, telemetry)
-- Aircraft, trails, labels, selection/hover, proximity, and mini-map
-- Basemap/chart styles: dark, light, OpenStreetMap, VFR sectional, terminal, IFR low, IFR high
-- Supported overlays/layers: airports, runways, navaids, distance rings, weather radar/cloud, airspace overlays, and aviation chart overlay
-- In-map controls for layer toggles/opacities and aircraft display behavior
-- Overlay failure isolation and stable behavior under high aircraft load
-
-### Aircraft Monitoring & ADS-B Sources
-- Real-time aircraft telemetry with historical, hindcast, and future trajectories
-- Flight phase tracking with trajectory-aware transitions and signal-loss handling
-- Active runway detection from live approach/landing/departure evidence
-- Data enrichment from local asset datasets (`assets/aircraft.csv`, `assets/airlines.dat`, `assets/airports.csv`, `assets/runways.csv`, `assets/navaids.csv`)
-- Multiple source modes: `tar1090`, `readsb-api`, `readsb-file`, `external-rapidapi`, `external-opensky`
-
-### AI + Audio Workflow
-- Multi-frequency ATC stream ingestion and low-latency browser audio delivery
-- Real-time transcription + optional AI post-processing and clearance extraction
-- Voice ATC assistant with live airspace/context updates
-- Transcription history and operational data exposed through REST + WebSocket
-
-### Simulation & Operations
-- Simulated aircraft with real-time control (heading/speed/vertical rate)
-- Integration of simulation traffic into the same monitoring and alert pipelines
-- Settings panel includes ADS-B source health and concise decoder metrics
-
-## API Documentation
-
-Co-ATC provides a comprehensive RESTful API for accessing aircraft data, frequency information, and transcriptions. For detailed API documentation, including endpoints, request parameters, and response formats, see the [API Specification](docs/api_spec.md).
-
-## Technical Documentation
-
-For detailed technical information about the system architecture, implementation details, and internal workings, see the [Technical Documentation](docs/technical_docs.md).
-
-## Configuration Notes
-
-- **Database**: SQLite databases are created daily as `co-atc-YYYY-MM-DD.db`
-- **Static Files**: Web interface files served from configurable directory (default: `www`)
-- **Audio Latency**: Optimized for low-latency streaming with configurable buffer sizes
-- **Performance**: Supports high-frequency data updates with intelligent filtering and caching
+[MIT](LICENSE). Built-in data and online sources have their own terms, listed in [CREDITS.md](CREDITS.md).

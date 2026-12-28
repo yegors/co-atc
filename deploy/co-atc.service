@@ -1,0 +1,17 @@
+[Unit]
+Description=co-atc radio and ATC station
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/co-atc/co-atc -data /var/lib/co-atc
+StateDirectory=co-atc
+StateDirectoryMode=0700
+User=co-atc
+SupplementaryGroups=plugdev
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

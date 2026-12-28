@@ -1,14 +1,19 @@
 # Static Assets
 
-This directory contains static data files used by Co-ATC for metadata enrichment and AI context.
+Reference data built into the program. `scripts/download_assets.sh` refreshes most of it.
 
 ## Data Sources
 
 ### `aircraft.csv`
-Database of aircraft metadata (registration, type code, manufacturer, etc.) used to enrich live ADS-B data, particularly for sources that do not provide full metadata (e.g., OpenSky).
+Database of aircraft metadata (registration, type code, manufacturer, etc.) used to enrich live ADS-B data.
 
 *   **Source**: [wiedehopf/tar1090-db](https://github.com/wiedehopf/tar1090-db)
 *   **Format**: Semicolon-separated CSV (Hex;Registration;Type;...)
+
+### `wmm.cof`
+Coefficients of the World Magnetic Model 2025, valid until 2030, for converting magnetic headings to true.
+
+*   **Source**: [NOAA NCEI](https://www.ncei.noaa.gov/products/world-magnetic-model) (public domain)
 
 ### `airlines.dat`
 Database of airline operators including ICAO/IATA codes, callsigns, and country of origin. used for flight number matching and operator identification.
