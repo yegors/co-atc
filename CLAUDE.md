@@ -1,6 +1,6 @@
 # co-atc
 
-One Go program that runs the SDRs, decodes aircraft and voice, applies ATC logic, stores history and serves the web interface. README.md says what it does; docs/overhaul_plan.md has the decisions, measurements and progress.
+One Go program that runs the SDRs, decodes aircraft and voice, applies ATC logic, stores history and serves the web interface. README.md says what it does, CONTRIBUTING.md how to send changes; docs/overhaul_plan.md has the decisions, measurements and progress.
 
 ## Commands
 
@@ -47,4 +47,5 @@ The web files are built into the binary, so UI changes need a build too. There i
 - No runtime dependencies on other programs, CDNs or config files.
 - Never return an API key from the API, print it or log it. `configs/config.toml` is from the old version and holds real keys.
 - Do not spend the user's OpenAI credit for testing: use a stand-in server, as the tests do.
-- API changes go into docs/radio_api.md.
+- API changes go into docs/radio_api.md, visible ones into CHANGELOG.md.
+- This repository is public. Never commit where an antenna stands: no coordinates, no distance or bearing from an airport or beacon, not in tests, comments, commit messages or pictures. Take screenshots (`docs/images`) with the station position set to the airport, without a VOR radial or the Setup page, then restore it.

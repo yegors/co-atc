@@ -1,11 +1,11 @@
 # Static Assets
 
-This directory contains static data files used by Co-ATC for metadata enrichment and AI context.
+Reference data built into the program. `scripts/download_assets.sh` refreshes most of it.
 
 ## Data Sources
 
 ### `aircraft.csv`
-Database of aircraft metadata (registration, type code, manufacturer, etc.) used to enrich live ADS-B data, particularly for sources that do not provide full metadata (e.g., OpenSky).
+Database of aircraft metadata (registration, type code, manufacturer, etc.) used to enrich live ADS-B data.
 
 *   **Source**: [wiedehopf/tar1090-db](https://github.com/wiedehopf/tar1090-db)
 *   **Format**: Semicolon-separated CSV (Hex;Registration;Type;...)

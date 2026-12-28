@@ -1,6 +1,6 @@
 # LAN API
 
-For any program on the LAN, including other Claude sessions. Base address: `http://radio02:8000` (or `http://192.168.1.60:8000`). No login. Panel: open the base address in a browser.
+For any program on the local network. Base address: `http://localhost:8000`, or the name or address of the computer that runs co-atc. No login: see [SECURITY.md](../SECURITY.md). Panel: open the base address in a browser.
 
 Listening and streaming never disturb anyone. **Retuning a radio does**: receivers outside its new window go off air. So reserve it first.
 
@@ -10,15 +10,15 @@ An endless HTTP response. Stop by closing the connection.
 
 ```bash
 # Everything the radio sees
-curl -sN 'http://radio02:8000/api/iq?radio=airspy&format=cs16' | my_decoder
+curl -sN 'http://localhost:8000/api/iq?radio=airspy&format=cs16' | my_decoder
 
 # Only a slice, from whichever radio covers it: 48 kS/s around 128.8 MHz
-curl -sN 'http://radio02:8000/api/iq?freq=128.8e6&rate=48000&format=cf32' > slice.cf32
+curl -sN 'http://localhost:8000/api/iq?freq=128.8e6&rate=48000&format=cf32' > slice.cf32
 ```
 
 | Parameter | Meaning |
 |---|---|
-| `radio` | `airspy`, `hackrf`, `rtlsdr`, or a full id, which is required if there are several of a kind (here `rtlsdr-1090` and `rtlsdr-1`). Optional if `freq` is given |
+| `radio` | `airspy`, `hackrf`, `rtlsdr`, or a full id, which is required if there are several of a kind (such as `rtlsdr-1090`; `/api/radios` lists them). Optional if `freq` is given |
 | `freq` | Centre in Hz (`1090e6` works). Default: the radio's centre |
 | `rate` | Samples/s, a multiple of 1000 with no prime factors above 5 once divided by 500. Default: the radio's full rate |
 | `format` | `cs16` (default), `cs8`, `cu8`, `cf32`; interleaved I/Q, little-endian |
@@ -52,19 +52,19 @@ A sample goes missing when the client is too slow, when this computer is too bus
 - A client that reads too slowly loses samples; nobody else is affected. Full Airspy `cs16` needs 320 Mbit/s, full HackRF `cs8` about 280 Mbit/s, so prefer a slice.
 - If the radio is retuned away from a slice, the stream pauses and closes after 30 s. A full-rate stream keeps going at the new frequency, so watch `/api/radios` or hold a reservation.
 
-**rtl_tcp** works with GQRX, SDR++ and GNU Radio: Airspy on port 1234, HackRF 1235, RTL-SDR 1236. Each client tunes on its own inside the radio's window. Tuning outside it moves the radio. Gain commands are ignored.
+**rtl_tcp** works with GQRX, SDR++ and GNU Radio: each radio can have a port of its own, `tcp_port` in `/api/radios`; 0 is off. Each client tunes on its own inside the radio's window. Tuning outside it moves the radio. Gain commands are ignored.
 
 ## Recordings on this machine
 
 For anything the network is too slow for. Files stay until deleted.
 
 ```bash
-curl -X POST http://radio02:8000/api/recordings -d '{"radio":"airspy","seconds":60,"strict":true}'
-curl http://radio02:8000/api/recordings                      # all, with space used
-curl -OJ http://radio02:8000/api/recordings/ID/data          # samples; -C - resumes
-curl http://radio02:8000/api/recordings/ID > ID.json         # description
-curl -X POST http://radio02:8000/api/recordings/ID/stop      # end early, keep
-curl -X DELETE http://radio02:8000/api/recordings/ID         # stops it if running
+curl -X POST http://localhost:8000/api/recordings -d '{"radio":"airspy","seconds":60,"strict":true}'
+curl http://localhost:8000/api/recordings                      # all, with space used
+curl -OJ http://localhost:8000/api/recordings/ID/data          # samples; -C - resumes
+curl http://localhost:8000/api/recordings/ID > ID.json         # description
+curl -X POST http://localhost:8000/api/recordings/ID/stop      # end early, keep
+curl -X DELETE http://localhost:8000/api/recordings/ID         # stops it if running
 ```
 
 - The request takes the parameters of `/api/iq` as JSON; `seconds` is required.
@@ -76,9 +76,9 @@ curl -X DELETE http://radio02:8000/api/recordings/ID         # stops it if runni
 ## Tune a radio
 
 ```bash
-curl -X POST http://radio02:8000/api/radios/airspy/reservation -d '{"who":"weather-sat","minutes":30}'
-curl -X PATCH http://radio02:8000/api/radios/airspy -d '{"who":"weather-sat","freq":137500000,"rate":2500000}'
-curl -X DELETE http://radio02:8000/api/radios/airspy/reservation -d '{"who":"weather-sat"}'   # when done; or ?who=
+curl -X POST http://localhost:8000/api/radios/airspy/reservation -d '{"who":"weather-sat","minutes":30}'
+curl -X PATCH http://localhost:8000/api/radios/airspy -d '{"who":"weather-sat","freq":137500000,"rate":2500000}'
+curl -X DELETE http://localhost:8000/api/radios/airspy/reservation -d '{"who":"weather-sat"}'   # when done; or ?who=
 ```
 
 - While reserved, only the same `who` can retune or release it; others get status 409. When it ends, the radio returns to its previous settings.
@@ -115,8 +115,8 @@ curl -X DELETE http://radio02:8000/api/radios/airspy/reservation -d '{"who":"wea
 Every message as received, including those of aircraft not shown.
 
 ```bash
-curl -o encounter.beast 'http://radio02:8000/api/messages?from=2026-12-26T23:10:00Z&to=2026-12-26T23:20:00Z&hex=c08497'
-curl 'http://radio02:8000/api/messages?format=jsonl'         # last 10 minutes: at, hex, signal (dBFS), data
+curl -o encounter.beast 'http://localhost:8000/api/messages?from=2026-12-26T23:10:00Z&to=2026-12-26T23:20:00Z&hex=c08497'
+curl 'http://localhost:8000/api/messages?format=jsonl'         # last 10 minutes: at, hex, signal (dBFS), data
 ```
 
 - Beast has no field for a date. By default its 48-bit time is the UTC time of day as Radarcape receivers send it: upper 18 bits seconds since midnight, lower 30 bits nanoseconds. With `clock=12mhz` it is the usual 12 MHz counter, 0 at `X-Start-Time`.

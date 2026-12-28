@@ -1,0 +1,31 @@
+# Changelog
+
+Notable changes for users. The format follows [Keep a Changelog](https://keepachangelog.com).
+
+## Unreleased
+
+A complete rewrite. co-atc now runs the radios itself and needs no other programs.
+
+### Added
+
+- Own drivers for RTL-SDR (including Blog V4), HackRF One and Airspy R2, shared by the interface and any number of programs.
+- Own decoders: ADS-B and Mode S, AM, FM, SSB and CW voice, VDL mode 2 and ACARS with their meaning, RDS, VOR and ILS.
+- All airband channels at once, with a timeline, transmitters told apart, automatic placing of radios, and several antennas added up in phase.
+- New interface: radar scope with arrival sequence, instruments, conflict warnings, replay, charts and weather layers; receiver with spectrum and waterfall; views for airband, data link and ADS-B. Works on phones.
+- Winds aloft measured by aircraft.
+- LAN API: raw IQ with start times and known gaps, recordings, audio, spectrum, events, 24 hours of raw messages, rtl_tcp and Beast.
+- Settings in the browser, applied at once.
+
+### Changed
+
+- Transcription works with any server that has an OpenAI-compatible API.
+- Linux only.
+
+### Removed
+
+- `config.toml`. Settings start fresh and are made in the browser.
+- The old API (`/api/v1`) and the SRT audio ports.
+- Audio from stream addresses, such as LiveATC, and aircraft data from tar1090 or OpenSky. adsb.lol is the internet source now.
+- Simulated aircraft, and AI extraction of clearances.
+
+The last version before the rewrite is commit [`e065800`](https://github.com/yegors/co-atc/tree/e065800).

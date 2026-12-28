@@ -1,6 +1,6 @@
 # co-atc overhaul plan
 
-Date: 2026-12-26, revision 2. Status: in progress on branch `overhaul`; see section 11.
+Started 2026-12-26, revision 2. The rewrite is in use; section 11 has the progress, the measurements and what is still missing.
 
 ## 1. Decisions
 
@@ -250,11 +250,11 @@ Learned on the way:
 - **Voice:** AM detection locked to the carrier, both antennas added in phase, automatic squelch, noise reduction and levelling. Seen live: 19.6 and 22.5 dB on single antennas, 24.0 dB together.
 - **Airband lock** (was called autopilot) places radios where they are most useful together, learns per channel which one hears better, and turns the gain down on overload. Tuning by hand or a reservation overrides it.
 - **Decoded:** aircraft texts (VDL mode 2, 14 channels; 19 of the 20 transmissions in the test recording), FM station names and songs (RDS, six stations), bit-by-bit explanations of Mode S messages.
-- **Beacons (VOR, ILS)** are read correctly in synthetic tests. No real beacon here was strong enough for a bearing yet.
+- **Beacons (VOR, ILS)** are read correctly in synthetic tests. For real beacons see the last entry.
 - **Speakers** are told apart by how far their transmitter is off frequency. That is a strong hint, not proof of identity.
 - **Interface:** Radios is one ribbon of the spectrum with a view for each kind of signal. Exploring borrows a radio by reservation and returns it.
 
-**Not done:** runs of 24 hours and 7 days; recovery from unplugging a radio; comparison with `rtl_airband` on the same recording; the assistant and transcription against the real OpenAI service; internet audio streams; Prometheus metrics and an OpenAPI description.
+**Not done:** runs of 24 hours and 7 days; recovery from unplugging a radio; comparison with `rtl_airband` on the same recording; the assistant against the real OpenAI service; internet audio streams; Prometheus metrics and an OpenAPI description.
 
 **2026-12-27, Radios page rebuilt after feedback:**
 
@@ -277,3 +277,10 @@ Learned on the way:
 - **USB:** each radio now has its own USB controller. There the HackRF is clean at 20 MS/s (no overruns in 20 s and 55 s runs, load 0.73) and covers 129 of the 130 channels alone. The 1090 dongle failed on a USB-C hub and works directly on the computer.
 - **One radio for the whole airband:** at 20 MS/s the HackRF loses only about 2 dB 9.45 MHz off centre, so 95% of its window is used now (was 93%). At 127.63 MHz it holds 129 of 130 channels and all of VDL2. Only data channels that carry texts here (136.650, 136.800, 136.975) count when radios are placed; before, 14 mostly silent ones could push out Tower South.
 - **VOR/ILS:** two weak VORs and no localizer on either antenna, so no radio is kept there.
+
+**2026-12-27, late: RTL-SDR Blog V4 and a real VOR**
+
+- **RTL-SDR Blog V4:** works at VHF. Shortwave through its converter is not tried yet.
+- **VOR:** a real beacon, weakly heard, now gives a bearing within a few degrees of the true one. The two sides of its reference tone disagreed by 12 degrees, so they are read apart. If a second bearing fits nearly as well, a reflection is likely and none is shown.
+- **Several antennas** help against reflections: each has its own false bearings, but they share the true one. Not built in yet.
+- **Documentation** rewritten for the public, with files for contributors and a udev rule.

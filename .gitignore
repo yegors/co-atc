@@ -37,7 +37,7 @@ Thumbs.db
 /data/
 /temp/
 
-/configs/config.toml
-/configs/opensky_credentials.json
-config.toml
+/configs/
+config.toml*
+.claude/settings.local.json
 /co-atc
