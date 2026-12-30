@@ -105,7 +105,7 @@ func (a *App) datalink(ctx context.Context) {
 func (a *App) dataChannel(ctx context.Context, freq uint64) {
 	again(ctx, func() bool {
 		d := vdl2.NewDemod()
-		return a.receive(ctx, freq, vdl2.Rate, dataWidth, func(id string) {
+		return a.receive(ctx, "", freq, vdl2.Rate, dataWidth, func(id string) {
 			a.data.mu.Lock()
 			a.data.on[freq] = id
 			a.data.mu.Unlock()
@@ -121,7 +121,7 @@ func (a *App) dataChannel(ctx context.Context, freq uint64) {
 // receive hands a band to fn in pieces of 20 ms, in a goroutine of its own
 // with a short queue, so that slow work costs samples here and nowhere else.
 // It returns when ctx ends, or with false when fn has failed.
-func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float64, source func(string), fn func(id string, iq []complex64, at time.Time)) (ok bool) {
+func (a *App) receive(ctx context.Context, only string, freq uint64, rate uint32, width float64, source func(string), fn func(id string, iq []complex64, at time.Time)) (ok bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type block struct {
@@ -134,7 +134,14 @@ func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float
 	cur := ""
 	var pend []complex64
 	var began time.Time
-	go a.Radios.Watch(ctx, freq, rate, width, func() string { return "" }, func(id string) {
+	watch := func(source func(string), fn func([]complex64, time.Time)) {
+		if only != "" {
+			a.Radios.WatchOn(ctx, only, freq, rate, width, source, fn)
+		} else {
+			a.Radios.Watch(ctx, freq, rate, width, func() string { return "" }, source, fn)
+		}
+	}
+	go watch(func(id string) {
 		mu.Lock()
 		cur = id
 		mu.Unlock()
@@ -365,7 +372,8 @@ func (a *App) Feed(ctx context.Context, addr uint32, open <-chan int64, list fun
 				RSSI: math.Round(s.Signal*10) / 10, Fixed: s.Fixed, Data: fmt.Sprintf("%X", s.Data)}
 			next++
 			if m.CPR != nil {
-				if ac, ok := a.Traffic.Look(s.Addr); ok {
+				// Only if this message was accepted: an older place is not its own.
+				if ac, ok := a.Traffic.Look(s.Addr); ok && s.Time.Sub(ac.PosAt).Abs() < 500*time.Millisecond {
 					h.Lat, h.Lon = ac.Lat, ac.Lon
 				}
 			}
@@ -399,8 +407,9 @@ func (a *App) Feed(ctx context.Context, addr uint32, open <-chan int64, list fun
 }
 
 // Decode turns a signal into its meaning for as long as ctx lives. kind is
-// beacon or fm. emit gets beacon.Reading or rds.Station.
-func (a *App) Decode(ctx context.Context, kind string, freq uint64, emit func(any)) error {
+// beacon or fm. emit gets beacon.Reading or rds.Station. With a radio named,
+// only what that one receives counts.
+func (a *App) Decode(ctx context.Context, kind, only string, freq uint64, emit func(any)) error {
 	switch kind {
 	case "beacon":
 		if freq < 108e6 || freq > 118e6 {
@@ -408,7 +417,7 @@ func (a *App) Decode(ctx context.Context, kind string, freq uint64, emit func(an
 		}
 		again(ctx, func() bool {
 			d := beacon.New()
-			return a.receive(ctx, freq, beacon.Rate, 24000, nil, func(_ string, iq []complex64, _ time.Time) {
+			return a.receive(ctx, only, freq, beacon.Rate, 24000, nil, func(_ string, iq []complex64, _ time.Time) {
 				d.Process(iq, func(r beacon.Reading) { emit(r) })
 			})
 		})
@@ -418,7 +427,7 @@ func (a *App) Decode(ctx context.Context, kind string, freq uint64, emit func(an
 		}
 		again(ctx, func() bool {
 			d := rds.New()
-			return a.receive(ctx, freq, rds.Rate, 200000, nil, func(_ string, iq []complex64, _ time.Time) {
+			return a.receive(ctx, only, freq, rds.Rate, 200000, nil, func(_ string, iq []complex64, _ time.Time) {
 				d.Process(iq, func(s rds.Station) { emit(s) })
 			})
 		})

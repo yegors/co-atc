@@ -19,6 +19,7 @@ type AMVoice struct {
 	Squelch float64 // dB above the noise in the filter; 0 = always open; Auto
 	Steady  bool    // a broadcast that never pauses: its carrier is no fault, however faint the speech
 	Clean   *Cleaner
+	Deaf    bool      // the first antenna has only the copy of another signal here: leave it out
 	Share   []float64 // part of each antenna in the sound, own one first
 	CN0     float64   // of the sum, dB-Hz; 0 without a carrier
 
@@ -64,6 +65,16 @@ func (v *AMVoice) Levels() (signal, noise float64, open bool) {
 	return s, n, v.open && !v.dead
 }
 
+// SNR is the carrier over the noise in the filter, dB, and what it takes to
+// open. There is none without a carrier.
+func (v *AMVoice) SNR() (snr, need float64, ok bool) {
+	need = autoOpen - v.bw
+	if v.Squelch >= 0 {
+		need = v.Squelch
+	}
+	return v.CN0 - v.bw, need, v.CN0 > 0
+}
+
 // OwnCN0 is the carrier over noise density at the first antenna.
 func (v *AMVoice) OwnCN0() float64 { return v.own.CN0 }
 
@@ -74,6 +85,9 @@ func (v *AMVoice) Offset() float64 { return v.det.Offset() }
 func (v *AMVoice) Process(z []complex64, sec float64, out []float32) ([]float32, bool) {
 	v.det.Process(z, &v.soft)
 	at := sec - float64(DetectorDelay)/AudioRate
+	if v.Deaf {
+		v.soft = Soft{Power: 1}
+	}
 	v.own.Write(&v.soft, at)
 	v.in = v.in[:0]
 	if len(v.side) == 0 {
@@ -145,6 +159,10 @@ func (v *AMVoice) Process(z []complex64, sec float64, out []float32) ([]float32,
 }
 
 func (v *AMVoice) gate() {
+	if v.Deaf && v.CN0 == 0 { // no other antenna hears it either
+		v.open, v.dead, v.good, v.lone = false, false, 0, 0
+		return
+	}
 	need := autoOpen
 	switch {
 	case v.Squelch == 0:

@@ -86,6 +86,8 @@ type Radio struct {
 	viewer *spectrum
 	center uint64
 	rate   uint32
+	skew   float64 // how much further out signals appear than they are, from the clock error
+	mix    ghosts
 	clock  clock
 	at     time.Time // when the first sample now being handed out was taken
 
@@ -114,6 +116,7 @@ type bandTap struct {
 	fn    func(iq []complex64)
 	gap   func(lost, ago int, why string)
 	frame func(x []complex64, rate int, offset float64) // optional look at the full FFT
+	copy  func(v verdict)                               // ten times a second: is this a copy of something else
 	slice *dsp.Slice
 	seen  uint32 // input rate the slice was built for
 	on    bool   // inside the window
@@ -230,7 +233,7 @@ func (r *Radio) stream(ctx context.Context) error {
 		return err
 	}
 	r.taps.Lock()
-	r.center, r.rate, r.clock = cfg.Freq, cfg.Rate, clock{}
+	r.center, r.rate, r.clock, r.skew, r.mix = cfg.Freq, cfg.Rate, clock{}, cfg.skew(), ghosts{}
 	r.gap(0, 0, "the radio was restarted")
 	r.taps.Unlock()
 
@@ -285,9 +288,12 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Tim
 	hop := time.Second / 1000 // a transform's news is its second half
 	done := began.Add(-time.Duration(bank.Pending()) * time.Second / time.Duration(r.rate))
 	bank.Process(iq, func(x []complex64, seq int) {
-		r.viewer.add(x, r.center, r.rate)
+		r.viewer.add(x, r.center, r.rate, r.skew)
 		r.at, done = done, done.Add(hop)
 		r.serve(x, seq)
+		if seq&3 == 0 {
+			r.judge(x)
+		}
 	})
 }
 
@@ -319,8 +325,31 @@ func (r *Radio) serve(x []complex64, seq int) {
 	wait.Wait()
 }
 
+// judge tells every band that wants to know whether it holds a copy of a
+// stronger signal.
+func (r *Radio) judge(x []complex64) {
+	some := false
+	for t := range r.bands {
+		some = some || t.copy != nil
+	}
+	if !some || !r.mix.add(x) {
+		return
+	}
+	r.mix.find()
+	for t := range r.bands {
+		if t.copy == nil || !t.on {
+			continue
+		}
+		v := r.mix.source((t.freq - float64(r.center)) * r.skew)
+		if v.of != 0 {
+			v.of = float64(r.center) + v.of/r.skew
+		}
+		t.copy(v)
+	}
+}
+
 func (r *Radio) band(t *bandTap, x []complex64, seq int) {
-	offset := t.freq - float64(r.center)
+	offset := (t.freq - float64(r.center)) * r.skew
 	was := t.on
 	t.on = math.Abs(offset)+t.pass/2 < float64(r.rate)/2
 	if was && !t.on && t.gap != nil {
@@ -589,7 +618,7 @@ func (r *Radio) adopt(next Config) error {
 			return err
 		}
 		r.taps.Lock()
-		r.center = next.Freq
+		r.center, r.skew, r.mix.count = next.Freq, next.skew(), 0
 		for t := range r.raw {
 			if t.gap != nil {
 				t.gap(0, 0, "the radio was retuned")
@@ -611,6 +640,10 @@ func (r *Radio) Covers(freq, width float64) bool {
 func (c Config) hardwareFreq() uint64 {
 	return uint64(math.Round(float64(c.Freq) * (1 + c.PPM/1e6)))
 }
+
+// skew is the same error in the sample rate: a slow clock spreads the window,
+// so that a signal appears further from the centre than it is.
+func (c Config) skew() float64 { return 1 + c.PPM/1e6 }
 
 func (c Config) covers(freq, width, usable float64) bool {
 	return math.Abs(freq-float64(c.Freq))+width/2 <= float64(c.Rate)/2*usable
@@ -653,13 +686,18 @@ type Status struct {
 	Caps        sdr.Caps     `json:"caps"`
 	Health      Health       `json:"health"`
 	Reservation *Reservation `json:"reservation,omitempty"`
+	// What the gains are set to at this moment. Overload protection may hold some back.
+	GainsNow map[string]int `json:"gains_now"`
 }
 
 func (r *Radio) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := Status{Info: r.info, Config: r.cfg, Caps: r.caps, Health: r.health}
-	s.Gains = maps.Clone(r.cfg.Gains)
+	s.Gains, s.GainsNow = maps.Clone(r.cfg.Gains), map[string]int{}
+	for name, v := range r.cfg.Gains {
+		s.GainsNow[name] = r.trimmed(name, v)
+	}
 	if r.hold.active() {
 		h := r.hold
 		s.Reservation = &h

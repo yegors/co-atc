@@ -24,11 +24,11 @@ function build() {
       v.offset += (t.offset - v.offset) * .5; v.at = at; v.n++; v.time += t.seconds;
       out.set(t.id, v);
     }
-    // Whoever speaks most often in the last while is probably the controller.
+    // Whoever speaks most often in the last while gets the first colour.
     const now = list.length ? seconds(list[list.length - 1].at) : 0, active = voices.filter(v => now - v.at < 1800);
     const most = active.reduce((a, b) => b.n > (a?.n || 2) ? b : a, null);
     for (const v of voices) v.color = v.own;
-    for (const v of active) { v.lead = v === most; if (v.lead) v.color = colors[0]; v.name = v.lead ? 'ATC, probable' : `TX ${String.fromCharCode(64 + Math.min(26, active.filter(o => o !== most).indexOf(v) + 1))}`; }
+    for (const v of active) { v.lead = v === most; if (v.lead) v.color = colors[0]; v.name = v.lead ? 'Most active TX' : `TX ${String.fromCharCode(64 + Math.min(26, active.filter(o => o !== most).indexOf(v) + 1))}`; }
     out.set('f' + freq, active);
   }
   return out;

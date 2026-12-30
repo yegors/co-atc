@@ -48,4 +48,5 @@ The web files are built into the binary, so UI changes need a build too. There i
 - Never return an API key from the API, print it or log it. `configs/config.toml` is from the old version and holds real keys.
 - Do not spend the user's OpenAI credit for testing: use a stand-in server, as the tests do.
 - API changes go into docs/radio_api.md, visible ones into CHANGELOG.md.
+- Never show as received what is not. Everything under Signal is measured on the selected radio, now; a database only names frequencies. Old values disappear when the data stops, and a decoder that is not sure says so. `internal/radio/ghost.go` keeps mixing products from looking like transmissions.
 - This repository is public. Never commit where an antenna stands: no coordinates, no distance or bearing from an airport or beacon, not in tests, comments, commit messages or pictures. Take screenshots (`docs/images`) with the station position set to the airport, without a VOR radial or the Setup page, then restore it.

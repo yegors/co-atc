@@ -16,6 +16,8 @@ A complete rewrite. co-atc now runs the radios itself and needs no other program
 - LAN API: raw IQ with start times and known gaps, recordings, audio, spectrum, events, 24 hours of raw messages, rtl_tcp and Beast.
 - Settings in the browser, applied at once.
 - Antenna power (bias tee) for each radio, for an amplifier fed through its cable. Off by default.
+- Copies of strong signals, made when medium wave stations mix with them in the first amplifier, are recognized and kept silent instead of being logged as transmissions on other channels.
+- The Signal section shows only what the selected radio receives at this moment, measured by the code that opens the squelch.
 
 ### Changed
 

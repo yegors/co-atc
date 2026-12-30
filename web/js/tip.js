@@ -5,7 +5,8 @@ import { el } from './util.js';
 
 const terms = {
   lock: ['What a radio does', 'Airband: co-atc sets the centre frequency, so that all airband radios together cover the most channels. ADS-B: tuned to 1090 MHz for aircraft positions. Free: the radio stays wherever you tune it.'],
-  snr: ['SNR', 'Carrier above the noise in the channel filter. 6 dB is barely readable, 10 dB readable with effort, 20 dB and more is clean. Shown with the readability scale used on the air, 1 to 5.'],
+  snr: ['SNR', 'Carrier above the noise in the channel filter, measured by the same code that opens the squelch. The cyan mark is where it opens. 6 dB is barely readable, 10 dB readable with effort, 20 dB and more is clean.'],
+  ghost: ['Copies', 'Strong medium wave stations mix with airband signals in the first amplifier. Every strong carrier then has weaker copies up to about 2 MHz away, on other channels. co-atc recognizes them because they come in equal pairs, and keeps them silent. A high-pass filter ahead of the amplifier prevents them.'],
   squelch: ['Squelch', 'Automatic opens on the AM carrier itself, not on loudness, so it works down to very weak stations. A number opens at that many dB above the noise.'],
   clean: ['Noise reduction', 'Spectral noise reduction for AM. The noise is measured continuously from the sideband phase that carries no voice.'],
   antennas: ['Diversity combining', 'Every radio that has the channel in its window contributes. The signals are aligned in phase and weighted by their SNR (maximum-ratio combining), so the sum is better than the best one alone.'],

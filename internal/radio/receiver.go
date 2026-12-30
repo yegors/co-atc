@@ -54,6 +54,7 @@ const AudioFrame = dsp.AudioRate / 50
 type sound interface {
 	SetNoise(perHz float64)
 	Levels() (signal, noise float64, open bool)
+	SNR() (snr, need float64, ok bool)
 	Process(z []complex64, sec float64, out []float32) ([]float32, bool)
 }
 
@@ -117,6 +118,7 @@ type helper struct {
 	feed   dsp.Feed
 	noise  dsp.NoiseMeter
 	soft   dsp.Soft
+	copy   suspect
 	freq   float64
 	remove func()
 }
@@ -135,6 +137,7 @@ type Receiver struct {
 	voice  sound
 	help   []*helper
 	noise  dsp.NoiseMeter
+	copy   suspect
 	radio  *Radio // current source
 	tap    *bandTap
 	detach func()
@@ -155,9 +158,10 @@ type ReceiverStatus struct {
 	ReceiverConfig
 	Source    string     `json:"source"` // radio in use; empty = off air
 	Open      bool       `json:"open"`
-	Signal    float64    `json:"signal"` // dBFS
-	Noise     float64    `json:"noise"`  // dBFS
-	Offset    float64    `json:"offset"` // hertz, measured carrier error (AM)
+	Signal    float64    `json:"signal"`          // dBFS
+	Noise     float64    `json:"noise"`           // dBFS
+	Offset    float64    `json:"offset"`          // hertz, measured carrier error (AM)
+	Ghost     float64    `json:"ghost,omitempty"` // hertz: what is here is a copy of the carrier there, made in the receiver, and not a transmission
 	Antennas  []Antenna  `json:"antennas,omitempty"`
 	LastHeard *time.Time `json:"last_heard,omitempty"`
 }
@@ -203,7 +207,10 @@ func (rx *Receiver) retune(c ReceiverConfig) bool {
 	}
 	if c.Freq != old.Freq {
 		tap.freq = float64(c.Freq)
-		rx.noise = dsp.NoiseMeter{}
+		rx.noise, rx.copy = dsp.NoiseMeter{}, suspect{}
+		if v, ok := rx.voice.(*dsp.AMVoice); ok {
+			v.Deaf = false
+		}
 		rx.age = max(0, min(rx.age, settling-110)) // until the noise is measured again
 	}
 	return true
@@ -221,7 +228,7 @@ func (rx *Receiver) attach(r *Radio) {
 	help := rx.help
 	rx.help = nil
 	rx.voice = newSound(rx.cfg)
-	rx.noise = dsp.NoiseMeter{}
+	rx.noise, rx.copy = dsp.NoiseMeter{}, suspect{}
 	rx.age = 0
 	rx.tap = nil
 	if rx.cfg.Temp { // someone is turning the dial and wants to hear it now
@@ -258,6 +265,15 @@ func (rx *Receiver) attach(r *Radio) {
 			}
 			rx.mu.Unlock()
 		},
+	}
+	if cfg.Mode == dsp.AM {
+		tap.copy = func(of verdict) {
+			rx.mu.Lock()
+			if v, ok := rx.voice.(*dsp.AMVoice); ok {
+				v.Deaf = rx.copy.hear(of) != 0
+			}
+			rx.mu.Unlock()
+		}
 	}
 	d := r.addBand(tap)
 	rx.mu.Lock()
@@ -298,10 +314,14 @@ func (rx *Receiver) support(radios []*Radio) {
 		h.remove = r.addBand(&bandTap{freq: freq, rate: dsp.AudioRate, pass: min(width*1.7, dsp.AudioRate*.9),
 			fn: func(z []complex64) {
 				h.det.Process(z, &h.soft)
+				if h.copy.of != 0 {
+					h.soft = dsp.Soft{Power: 1}
+				}
 				rx.mu.Lock()
 				h.feed.Write(&h.soft, r.at.Sub(epoch).Seconds()-float64(dsp.DetectorDelay)/dsp.AudioRate)
 				rx.mu.Unlock()
 			},
+			copy: func(of verdict) { h.copy.hear(of) },
 			frame: func(x []complex64, rate int, offset float64) {
 				if n, ok := h.noise.Add(x, rate, offset); ok {
 					h.det.SetNoise(n)
@@ -435,7 +455,7 @@ func (rx *Receiver) Status() ReceiverStatus {
 		s.Source = rx.radio.ID
 		s.Signal, s.Noise, _ = rx.voice.Levels()
 		if v, ok := rx.voice.(*dsp.AMVoice); ok {
-			s.Offset = math.Round(v.Offset())
+			s.Offset, s.Ghost = math.Round(v.Offset()), math.Round(rx.copy.of/1e3)*1e3
 			bw := 10 * math.Log10(dsp.AM.Width(rx.cfg.Width))
 			add := func(id string, cn0 float64, i int) {
 				a := Antenna{Radio: id, SNR: math.Round(max(0, cn0-bw)*10) / 10}

@@ -242,14 +242,14 @@ function drawFront() {
   text($('fe-usb'), 'USB cannot carry this rate next to the other devices on its bus. Every gap adds noise around strong signals. Lower the rate, or move another radio to a different USB bus.');
   for (const i of box.querySelectorAll('[data-gain]')) {
     if (document.activeElement === i && i.matches(':active')) continue;
-    const g = r.caps.gains.find(o => o.name === i.dataset.gain), v = r.gains[g.name];
-    if (i.type === 'checkbox') { i.checked = v > g.min; text(i.nextSibling, v > g.min ? 'on' : 'off'); } else { i.value = v; text(i.nextSibling, v + (g.unit ? ' ' + g.unit : '')); }
+    const g = r.caps.gains.find(o => o.name === i.dataset.gain), v = r.gains[g.name], real = r.gains_now?.[g.name] ?? v;
+    if (i.type === 'checkbox') { i.checked = v > g.min; text(i.nextSibling, v > g.min ? 'on' : 'off'); } else { i.value = v; text(i.nextSibling, (real === v ? v : `${v} → ${real}`) + (g.unit ? ' ' + g.unit : '')); i.nextSibling.classList.toggle('cut', real !== v); }
   }
   const h = r.health, lvl = running(r) ? h.level : -80, bar = box.querySelector('.adcbar');
   bar.firstChild.style.width = `${Math.max(0, Math.min(100, (lvl + 60) / 60 * 100))}%`;
   bar.className = `adcbar ${h.clipping > .002 ? 'hot' : lvl < -42 ? 'low' : ''}`;
   text(bar.nextSibling, running(r) ? `${lvl.toFixed(0)} dBFS` : '–');
-  text($('fe-advice'), !running(r) ? stateWord(r) : h.clipping > .002 ? 'Clipping. Lower the gain.' : lvl < -42 ? 'Low. There is room for more gain.' : h.gain_cut ? `Overload protection has cut the gain by ${h.gain_cut}%.` : '');
+  text($('fe-advice'), !running(r) ? stateWord(r) : h.clipping > .002 ? 'Clipping. Lower the gain.' : lvl < -42 ? 'Low. There is room for more gain.' : h.gain_cut ? `Overload protection holds back ${h.gain_cut}% of the gain. The second number is what is in use now.` : '');
   sync($('fe-health'), !running(r) ? [] : [['Measured rate', `${(h.actual_rate / 1e6).toFixed(3)} MS/s`], ['Missing samples', `${(h.missing * 100).toFixed(2)}%`], ['USB overruns', `${num(h.overruns || 0)} /s`], ['Clipping', `${(h.clipping * 100).toFixed(2)}%`], ['CPU', `${(h.load * 100).toFixed(0)}% of a core`], ['Clock error', `${r.ppm} ppm`], ['Restarts', String(h.restarts)], ...(r.antenna ? [['Antenna', r.antenna]] : [])], v => v[0], v => el('div', {}, el('dt', {}, v[0]), el('dd')), (n, v) => text(n.lastChild, v[1]));
 }
 

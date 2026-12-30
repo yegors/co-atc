@@ -162,6 +162,13 @@ func (v *Voice) Levels() (signal, noise float64, open bool) {
 	return db(v.power), db(v.noise), v.open
 }
 
+// SNR is what is in the filter over the noise in it, dB, and what it takes to
+// open. ok is false while there is nothing but noise.
+func (v *Voice) SNR() (snr, need float64, ok bool) {
+	snr = db(v.power) - db(v.noise)
+	return snr, v.Squelch, snr > 2 && v.noise > 0
+}
+
 func db(p float64) float64 { return 10 * math.Log10(math.Max(p, 1e-15)) }
 
 // Process takes one millisecond of samples and appends one of audio.

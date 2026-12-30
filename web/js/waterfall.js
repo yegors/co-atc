@@ -53,6 +53,8 @@ export class Scope {
     this.sock = connect(wsURL(`/api/radios/${id}/spectrum`), { open: () => this.ask(), message: b => this.take(b) });
   }
   close() { this.sock?.close(); this.sock = null; }
+  // late is for how many seconds nothing has come from the radio.
+  get late() { const s = this.frame ? (performance.now() - this.at) / 1000 : 0; return s > 1.5 ? s : 0; }
   ask() { const v = this.view; this.sock?.send(JSON.stringify(v ? { lo: v[0], hi: v[1] } : { lo: 0, hi: 0 })); }
 
   /* ---- view ---- */
@@ -81,7 +83,7 @@ export class Scope {
   take(buf) {
     const v = new DataView(buf), n = v.getUint32(32, true), f = { lo: v.getFloat64(0, true), hi: v.getFloat64(8, true), center: v.getFloat64(16, true), rate: v.getFloat64(24, true), bins: new Uint8Array(buf, 36, n), all: new Uint8Array(buf, 36 + n, 512) };
     const old = this.frame, o = this.opts();
-    this.frame = f;
+    this.frame = f; this.at = performance.now();
     if (old && (old.center !== f.center || old.rate !== f.rate)) { this.view = null; this.o.viewed(null); this.ask(); }
     if (!old || old.lo !== f.lo || old.hi !== f.hi || old.bins.length !== n) { this.smooth = this.peak = null; this.remap(f); }
     if (this.smooth) { const k = 1 / o.average; for (let i = 0; i < n; i++) this.smooth[i] += (f.bins[i] - this.smooth[i]) * k; } else this.smooth = Float32Array.from(f.bins);
@@ -172,13 +174,14 @@ export class Scope {
     g.font = `10.5px ${MONO}`; g.textAlign = 'center'; g.fillStyle = '#b5c5c3';
     for (let k = first; k < hi; k += step) { const x = this.x(k); if (x > LEFT + 26 && x < w - 26) g.fillText(mhz(k, digits(step)), x, sh + 16); }
     this.marks(g, w, sh);
-    if (v) this.passband(g, h, sh, v, y);
+    if (v) this.passband(g, h, sh, v);
     if (this.pointer && !this.drag) {
       const x = this.pointer[0];
       g.strokeStyle = 'rgba(233,241,239,.35)'; g.beginPath(); g.moveTo(x + .5, 0); g.lineTo(x + .5, h); g.stroke();
       const words = mhz(this.o.snap(this.hz(x)), 4), tw = words.length * 6.6 + 10, tx = Math.min(w - tw - 2, Math.max(LEFT + 2, x + 8));
       g.fillStyle = 'rgba(4,8,10,.9)'; g.fillRect(tx, this.pointer[1] - 22, tw, 16); g.fillStyle = '#e9f1ef'; g.textAlign = 'left'; g.fillText(words, tx + 5, this.pointer[1] - 10);
     }
+    if (this.late) { g.fillStyle = 'rgba(4,8,10,.7)'; g.fillRect(LEFT, 0, w, h); } // what is seen is old
     g.restore();
     // level scale
     g.fillStyle = '#0c1417'; g.fillRect(0, 0, LEFT, h);
@@ -218,7 +221,7 @@ export class Scope {
       g.globalAlpha = 1;
     }
   }
-  passband(g, h, sh, v, y) {
+  passband(g, h, sh, v) {
     const x = this.x(v.freq), a = this.x(v.freq + v.low), b = this.x(v.freq + v.high);
     this.edges = [a, b, x];
     g.fillStyle = 'rgba(255,208,66,.14)'; g.fillRect(a, 0, Math.max(1, b - a), h);
@@ -226,7 +229,6 @@ export class Scope {
     if (b - a > 8) { g.fillRect(a, 0, 1, h); g.fillRect(b, 0, 1, h); }
     g.fillStyle = '#ffd042'; g.fillRect(Math.round(x), 0, 1, h);
     g.beginPath(); g.moveTo(x - 5, sh); g.lineTo(x + 6, sh); g.lineTo(x + .5, sh + 7); g.fill();
-    if (v.squelch > 0 && b - a > 14 && this.floor !== null) { const yy = y(this.floor + v.squelch); g.setLineDash([3, 3]); g.strokeStyle = '#5fe3f5'; g.beginPath(); g.moveTo(a, yy); g.lineTo(b, yy); g.stroke(); g.setLineDash([]); }
   }
   // overview is the whole window, with the part that is shown.
   drawOverview() {
@@ -273,7 +275,7 @@ export class Channel {
     this.stop(); this.key = key;
     this.timer = setTimeout(() => this.read(radio, freq, rate), 250);
   }
-  stop() { clearTimeout(this.timer); this.abort?.abort(); this.abort = null; this.key = ''; this.avg = this.level = null; this.floor = undefined; const [g, w, h] = fit(this.canvas); g.clearRect(0, 0, w, h); }
+  stop() { clearTimeout(this.timer); this.abort?.abort(); this.abort = null; this.key = ''; this.avg = null; this.floor = undefined; const [g, w, h] = fit(this.canvas); g.clearRect(0, 0, w, h); }
   async read(radio, freq, rate) {
     const stop = this.abort = new AbortController();
     try {
@@ -295,15 +297,6 @@ export class Channel {
     fft(re, im);
     const db = new Float32Array(n);
     for (let i = 0; i < n; i++) { const k = (i + n / 2) % n; db[i] = 10 * Math.log10((re[k] ** 2 + im[k] ** 2) / (n * .42) ** 2 + 1e-14); }
-    // Strength in the filter against noise of the same width.
-    const v = this.vfo();
-    if (v && this.avg) {
-      const bin = rate / n, a = Math.max(0, Math.round(n / 2 + v.low / bin)), b = Math.min(n - 1, Math.round(n / 2 + v.high / bin));
-      let sum = 0;
-      for (let i = a; i <= b; i++) sum += 10 ** (db[i] / 10);
-      const noise = 10 ** ((this.floor + 2.5) / 10) * (b - a + 1);
-      this.level = { signal: 10 * Math.log10(sum), snr: Math.max(0, 10 * Math.log10(sum / noise)), at: performance.now() };
-    }
     if (this.avg) for (let i = 0; i < n; i++) this.avg[i] += (db[i] - this.avg[i]) * .3; else this.avg = db;
     const base = Float32Array.from(this.avg).sort()[n >> 2];
     this.floor = this.floor === undefined || Math.abs(base - this.floor) > 25 ? base : this.floor + (base - this.floor) * .1;
@@ -322,6 +315,19 @@ export class Channel {
     g.strokeStyle = '#7df0ad'; g.lineWidth = 1.1; g.stroke();
     g.fillStyle = '#ffd042'; g.fillRect(w / 2, 0, 1, h - 14);
   }
+}
+
+// Meter reads what the radio receives at the dial, measured on the server by
+// the code that also opens the squelch.
+export class Meter {
+  tune(radio, d) {
+    const key = [radio, d.freq, d.mode, d.width, d.squelch].join();
+    if (key === this.key) return;
+    this.stop(); this.key = key;
+    this.timer = setTimeout(() => { this.sock = connect(wsURL(`/api/decode?kind=level&radio=${encodeURIComponent(radio)}&freq=${d.freq}&mode=${d.mode}&width=${d.width || 0}&squelch=${d.squelch}`), { message: b => { const m = JSON.parse(b); if (!m.error) { this.last = m; this.at = performance.now(); } } }); }, 120);
+  }
+  stop() { clearTimeout(this.timer); this.sock?.close(); this.sock = this.last = null; this.key = ''; }
+  get now() { return this.last && performance.now() - this.at < 700 ? this.last : null; }
 }
 
 // sound draws the spectrum of what is heard.

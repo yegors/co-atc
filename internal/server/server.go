@@ -383,12 +383,22 @@ func (s *Server) meaning(w http.ResponseWriter, r *http.Request) {
 	out := make(chan any, 8)
 	failed := make(chan error, 1)
 	go func() {
-		failed <- s.app.Decode(ctx, q.Get("kind"), uint64(freq), func(v any) {
+		emit := func(v any) {
 			select {
 			case out <- v:
 			default:
 			}
-		})
+		}
+		if q.Get("kind") == "level" {
+			c := radio.ReceiverConfig{Freq: uint64(freq), Mode: dsp.Mode(q.Get("mode")), Squelch: dsp.Auto}
+			c.Width, _ = strconv.ParseFloat(q.Get("width"), 64)
+			if v, err := strconv.ParseFloat(q.Get("squelch"), 64); err == nil {
+				c.Squelch = v
+			}
+			failed <- s.radios.Measure(ctx, q.Get("radio"), c, func(l radio.Level) { emit(l) })
+			return
+		}
+		failed <- s.app.Decode(ctx, q.Get("kind"), q.Get("radio"), uint64(freq), emit)
 	}()
 	for {
 		select {

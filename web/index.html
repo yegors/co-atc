@@ -110,17 +110,17 @@
   <div id="work">
     <section id="rx" aria-label="Receiver">
       <header id="rx-head">
-        <div class="lead"><span id="rx-radio"></span>
+        <div class="lead">
           <div id="readout"><div id="digits" aria-label="Frequency. Scroll or click a digit to change it"></div><span class="unit-mhz">MHz</span></div>
-          <div id="rx-what"><b id="dial-name"></b><small id="dial-band"></small></div></div>
-        <div id="actions" class="tune"><button id="seek-down" type="button" title="Seek down (P)" aria-label="Seek down"></button><button id="listen" type="button" title="Space"><span>Monitor</span></button><button id="seek-up" type="button" title="Seek up (N)" aria-label="Seek up"></button></div>
-        <div id="fine" class="tune">
-          <label data-term="mode">Mode <select id="modes"></select></label>
-          <label data-term="filter">Filter <select id="width"></select></label>
-          <div id="tuning" role="group" aria-label="Tuning"><span>Step</span><button id="down" type="button" title="One step down (←)" aria-label="Step down"></button><select id="step" aria-label="Step"></select><button id="up" type="button" title="One step up (→)" aria-label="Step up"></button></div>
-          <label id="sq-box" data-term="squelch">Squelch <input id="squelch" type="range" min="-1" max="40" step="1"><output id="squelch-text"></output></label>
-          <label id="clean-box" data-term="clean">Noise red. <select id="clean"></select></label>
-          <button id="keep" type="button"><span></span></button><button id="tape" type="button" title="Record the audio to a WAV file"><span>Record</span></button>
+          <div id="rx-what"><b id="dial-name"></b><small><span id="rx-radio"></span><span id="dial-band"></span></small></div></div>
+        <div id="actions" class="tune"><button id="seek-down" type="button" title="Seek down (P)" aria-label="Seek down"></button><button id="listen" type="button" title="Space"><span>Monitor</span></button><button id="seek-up" type="button" title="Seek up (N)" aria-label="Seek up"></button><button id="tape" type="button" title="Record the audio to a WAV file" aria-label="Record"><span>Record</span></button></div>
+        <div id="fine" class="tune" role="group" aria-label="Receiver settings">
+          <label data-term="mode"><span>Mode</span><select id="modes"></select></label>
+          <label data-term="filter"><span>Filter</span><select id="width"></select></label>
+          <div id="tuning" role="group" aria-label="Tuning step"><span>Step</span><div class="joined"><button id="down" type="button" title="One step down (←)" aria-label="Step down"></button><select id="step" aria-label="Step"></select><button id="up" type="button" title="One step up (→)" aria-label="Step up"></button></div></div>
+          <div id="sq-box" role="group" aria-label="Squelch" data-term="squelch"><span>Squelch <output id="squelch-text"></output></span><div class="joined"><button id="sq-auto" type="button">Auto</button><input id="squelch" type="range" min="0" max="40" step="1" aria-label="Squelch, dB above noise"></div></div>
+          <label id="clean-box" data-term="clean"><span>Noise red.</span><select id="clean"></select></label>
+          <button id="keep" type="button"><span></span></button>
         </div>
       </header>
       <canvas id="overview" aria-label="Whole window of the radio" hidden></canvas>
@@ -160,7 +160,7 @@
             <p class="rx"><span id="ch-state"></span><span id="ch-tx" data-term="speaker"></span></p>
             <i id="ch-meter"></i>
             <dl class="nums"><div data-term="snr"><dt>SNR</dt><dd id="ch-snr"></dd></div><div data-term="snr"><dt>Readability</dt><dd id="ch-read"></dd></div><div data-term="speaker"><dt>Offset</dt><dd id="ch-off"></dd></div><div><dt>Noise</dt><dd id="ch-noise"></dd></div></dl>
-            <h3 data-term="antennas">Radios that hear it</h3><ul id="ch-antennas"></ul>
+            <h3 data-term="antennas">Reception by radio</h3><ul id="ch-antennas"></ul>
             <div class="ctl"><span>Volume</span><input id="ch-volume" type="range" min="0" max="2" step=".05" title="Double-click for 100%" aria-label="Volume of this channel"><output id="ch-gain"></output><button id="ch-solo" type="button">Solo</button></div>
             <h3>Transmissions</h3><p id="ch-none" class="note">None in memory.</p><ul id="ch-log"></ul>
           </section>
@@ -178,15 +178,16 @@
     <i class="split" data-size="--desk" data-of="desk" data-dir="y" data-from="end"></i>
     <div id="desk">
       <section id="sig" aria-label="Signal">
-        <header><h2>Signal</h2><span id="s-of"></span><span id="s-lamp" class="tune" data-term="squelch"></span><button id="sig-fold" type="button" class="tool"></button></header>
+        <header><h2>Signal</h2><span id="s-by"></span><span id="s-of"></span><span id="s-lamp" class="tune" data-term="squelch"></span><button id="sig-fold" type="button" class="tool"></button></header>
         <ul id="ms-facts" class="only-adsb" data-term="adsb"></ul>
         <div id="smeter" class="tune" data-term="snr">
-          <p><b id="s-text"></b><small>dB SNR</small></p>
-          <dl><div><dt>Level</dt><dd id="s-level"></dd></div><div><dt>Readability</dt><dd id="s-word"></dd></div><div><dt>Offset</dt><dd id="s-offset"></dd></div></dl>
-          <div class="scale"><i id="s-bar"></i><u id="s-peak"></u><s id="s-squelch"></s></div><div class="ticks" aria-hidden="true"><span>0</span><span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>60</span></div>
+          <p><b id="s-text"></b><small id="s-unit">dB SNR</small></p>
+          <dl><div><dt>Level dBFS</dt><dd id="s-level"></dd></div><div><dt>Noise dBFS</dt><dd id="s-noise"></dd></div><div><dt>Offset</dt><dd id="s-offset"></dd></div></dl>
+          <div class="scale"><i id="s-bar"></i><u id="s-peak"></u><s id="s-squelch" title="Opens the squelch"></s></div><div class="ticks" aria-hidden="true"><span>0</span><span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>60</span></div>
         </div>
+        <p id="s-ghost" class="note warn" data-term="ghost" hidden></p>
         <div id="meaning" aria-live="polite"></div>
-        <div id="scopes" class="tune"><figure><figcaption>Channel</figcaption><canvas id="channel" role="img" aria-label="Spectrum of the tuned channel"></canvas></figure><figure><figcaption>Audio</figcaption><canvas id="sound" role="img" aria-label="Spectrum of the audio"></canvas></figure></div>
+        <div id="scopes" class="tune"><figure><figcaption>Channel</figcaption><canvas id="channel" role="img" aria-label="Spectrum of the tuned channel"></canvas></figure><figure><figcaption id="snd-cap">Audio</figcaption><canvas id="sound" role="img" aria-label="Spectrum of the audio"></canvas></figure></div>
       </section>
       <section id="au" aria-label="Sound">
         <header><h2>Sound</h2><span id="au-n"></span><button id="mute-all" type="button" title="Stop monitoring every channel">Stop all</button></header>

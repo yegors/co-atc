@@ -1,6 +1,7 @@
 package beacon
 
 import (
+	"fmt"
 	"math"
 	"math/cmplx"
 	"math/rand"
@@ -125,5 +126,35 @@ func TestBearingAcrossNorth(t *testing.T) {
 				t.Errorf("bearing %d with lag %d: got %.1f", 3*want, lag, deg)
 			}
 		}
+	}
+}
+
+// What is no longer on the air must not be shown, and noise has no name.
+func TestNothingIsInvented(t *testing.T) {
+	const yyz = "===.=.===.===...===.=.===.===...===.===.=.="
+	r, last := New(), Reading{}
+	r.Process(vor(25, 90, 66, yyz), func(x Reading) { last = x })
+	if last.Ident != "YYZ" || last.Morse != "-.-- -.-- --.." || last.Age > 10 {
+		t.Fatalf("before: %+v", last)
+	}
+	r.Process(vor(95, 90, 66, ""), func(x Reading) { last = x })
+	if last.Ident != "" || last.Morse != "" || last.Radial == nil {
+		t.Errorf("the ident stopped long ago: %+v", last)
+	}
+	r = New()
+	r.Process(vor(25, 90, 66, yyz), func(Reading) {})
+	r.Process(vor(3, 90, -20, ""), func(x Reading) { last = x })
+	if last.Ident != "" || last.Radial != nil || last.Kind != "" {
+		t.Errorf("the beacon is gone: %+v", last)
+	}
+	for _, cn0 := range []float64{-20, 30, 34, 36, 38, 40, 45, 50, 55, 60} {
+		t.Run(fmt.Sprint(cn0), func(t *testing.T) {
+			t.Parallel()
+			New().Process(vor(60, 90, cn0, ""), func(x Reading) {
+				if x.Ident != "" || cn0 < 20 && x.Radial != nil {
+					t.Errorf("invented %q %v", x.Ident, x.Radial)
+				}
+			})
+		})
 	}
 }

@@ -65,7 +65,8 @@ function drawRows() {
     main.setAttribute('aria-pressed', r.id === chosen);
     text(f, mhz(r.freq)); text(name, r.name); text(group, r.group && r.group !== r.name ? r.group : '');
     lvl.style.setProperty('--v', s ? Math.min(1, s.snr / 40) : 0); text(db, s ? `${Math.round(s.snr)} dB` : '');
-    text(st, !r.source ? 'no RX' : s ? `RX ${Math.max(0, Math.floor(realNow() - s.since))} s` : t ? `${ago(realNow() - t)}` : '–');
+    st.dataset.tip = r.ghost ? `Not a transmission: a copy of ${mhz(r.ghost)} MHz, made in the receiver` : ''; n.classList.toggle('ghost', !!r.ghost);
+    text(st, !r.source ? 'no RX' : r.ghost && !s ? 'copy' : s ? `RX ${Math.max(0, Math.floor(realNow() - s.since))} s` : t ? `${ago(realNow() - t)}` : '–');
   });
   $('ab-body').style.minHeight = `${rows.length * ROW}px`;
   const every = saved(), names = [...new Set(every.map(groupOf))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)), pool = every.filter(r => !set || groupOf(r) === set), box = $('ab-set');
@@ -154,8 +155,8 @@ function panelLevel() {
   const r = current(); if (!r) return;
   const s = onAir(r.id), t = lastHeard(r), v = s && match(r.freq, s.offset);
   $('in-channel').classList.toggle('open', !!s);
-  text($('ch-state'), !r.source ? 'No radio covers this channel' : s ? `RX ${(realNow() - s.since).toFixed(1)} s` : t ? `Idle, last heard ${ago(realNow() - t)} ago` : 'Idle');
-  text($('ch-tx'), s ? v?.name || 'New transmitter' : ''); $('ch-tx').style.setProperty('--c', v?.color || '#8c999b');
+  text($('ch-state'), !r.source ? 'No radio covers this channel' : r.ghost && !s ? `Not a transmission: a copy of ${mhz(r.ghost)} MHz` : s ? `RX ${(realNow() - s.since).toFixed(1)} s` : t ? `Idle, last heard ${ago(realNow() - t)} ago` : 'Idle');
+  text($('ch-tx'), s ? v?.name || 'Not heard before' : ''); $('ch-tx').style.setProperty('--c', v?.color || '#8c999b');
   $('ch-meter').style.setProperty('--v', s ? Math.min(1, s.snr / 40) : 0);
   text($('ch-snr'), s ? `${s.snr.toFixed(0)} dB` : '–'); text($('ch-read'), s ? `${readability(s.snr)}/5` : '–'); text($('ch-off'), s ? `${s.offset > 0 ? '+' : '−'}${Math.abs(Math.round(s.offset))} Hz` : '–'); text($('ch-noise'), r.source ? `${r.noise.toFixed(0)} dBFS` : '–');
   const parts = s?.antennas?.length ? s.antennas : r.antennas || [];

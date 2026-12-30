@@ -149,9 +149,12 @@ Send `{"open":id}` for one message in detail: `{"detail":{…}}` adds `wave` (st
 | `kind` | Parameters | Sends |
 |---|---|---|
 | `fm` | `freq` | four times a second: `pi`, `call`, `name`, `text`, `genre`, `stereo`, `mpx` (spectrum of the multiplex, 0 to 80 kHz) |
-| `beacon` | `freq` | four times a second: `kind` (`vor`, `ils`), `radial`, `ddm`, `ident`, `signal`. No `radial` until it is certain |
+| `beacon` | `freq` | four times a second: `kind` (`vor`, `ils`), `radial`, `ddm`, `ident`, `ident_age` (seconds), `signal`. No `radial` until it is certain, no `ident` until it was heard twice |
+| `level` | `freq`, `radio`, `mode`, `width`, `squelch` | ten times a second: `carrier`, `snr`, `need` (what opens the squelch), `signal`, `noise`, `offset`, `ghost` |
 
-`fm` and `beacon` need a radio that covers the frequency; reserve and tune one first.
+Everything here is measured; nothing comes from a database. `radio=` limits `fm` and `beacon` to one radio; without it, any that covers the frequency is used. Reserve and tune one first if none does.
+
+**Copies.** Strong medium wave stations can mix with airband signals in the first amplifier. Every strong carrier then has weaker copies some hundred kHz to 2 MHz away, on other channels. co-atc recognizes them, does not open the squelch for them, and sets `ghost` in a receiver's status to the frequency of the original.
 
 ## History
 

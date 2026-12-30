@@ -12,6 +12,16 @@ import (
 // the radio's goroutine and must copy what it keeps. source is told which
 // radio is in use, empty while there is none.
 func (m *Manager) Watch(ctx context.Context, freq uint64, rate uint32, width float64, prefer func() string, source func(id string), fn func(iq []complex64, at time.Time)) {
+	m.watch(ctx, "", freq, rate, width, prefer, source, fn)
+}
+
+// WatchOn is Watch on one radio and no other: nothing comes while that one
+// does not cover the band.
+func (m *Manager) WatchOn(ctx context.Context, id string, freq uint64, rate uint32, width float64, source func(id string), fn func(iq []complex64, at time.Time)) {
+	m.watch(ctx, id, freq, rate, width, func() string { return id }, source, fn)
+}
+
+func (m *Manager) watch(ctx context.Context, only string, freq uint64, rate uint32, width float64, prefer func() string, source func(id string), fn func(iq []complex64, at time.Time)) {
 	var cur *Radio
 	var remove func()
 	var whole bool // taking the radio's own samples rather than a slice
@@ -27,6 +37,9 @@ func (m *Manager) Watch(ctx context.Context, freq uint64, rate uint32, width flo
 	for {
 		var best *Radio
 		for _, r := range m.allRadios() {
+			if only != "" && r.ID != only {
+				continue
+			}
 			st := r.Status()
 			if st.Health.State != "running" || math.Abs(float64(st.Freq)-float64(freq))+width/2 > float64(st.Rate)/2 {
 				continue

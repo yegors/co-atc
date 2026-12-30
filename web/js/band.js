@@ -34,7 +34,7 @@ function follow() {
 function take(f, buf) { // only the coarse picture of the whole window
   const v = new DataView(buf), all = new Uint8Array(buf, 36 + v.getUint32(32, true), 512), center = v.getFloat64(16, true);
   if (!f.smooth || f.center !== center) f.smooth = Float32Array.from(all);
-  f.center = center; f.rate = v.getFloat64(24, true);
+  f.at = performance.now(); f.center = center; f.rate = v.getFloat64(24, true);
   for (let i = 0; i < 512; i++) f.smooth[i] += (all[i] - f.smooth[i]) * (all[i] > f.smooth[i] ? .6 : .15);
   const base = Uint8Array.from(all).sort()[170];
   f.floor = f.floor === undefined || Math.abs(f.floor - base) > 30 ? base : f.floor + (base - f.floor) * .08;
@@ -89,7 +89,7 @@ function frame(now) {
 function window_(g, b, chosen) {
   const { r, a, e, y, h } = b, c = colorOf(r), f = feeds.get(r.id), w = e - a;
   g.fillStyle = chosen ? '#12201f' : '#0b1417'; g.fillRect(a, y, w, h);
-  if (f?.smooth) {
+  if (f?.smooth && performance.now() - f.at < 2000) { // nothing old is drawn
     let top = 0; for (const v of f.smooth) if (v > top) top = v;
     const want = Math.max(30, (top - f.floor) / 2 + 4), use = r.caps.usable || .9; f.tall = f.tall ? f.tall + (want - f.tall) * .05 : want;
     g.beginPath(); g.moveTo(a, y + h);

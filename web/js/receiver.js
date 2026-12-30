@@ -4,9 +4,8 @@
 import { $, el, icon, text, api, mhz, toast, store, num } from './util.js';
 import { state, on, emit } from './live.js';
 import { audio } from './audio.js';
-import { Scope, Channel, sound, palettes, bands, bandAt } from './waterfall.js';
+import { Scope, Channel, Meter, sound, palettes, bands, bandAt } from './waterfall.js';
 import { distance } from './geo.js';
-import { readability } from './tip.js';
 import * as meaning from './meaning.js';
 import { tuneTo as tune, ask, badge, change, edit, losses, modes, khz, title, saved, running, covers, stateWord, which } from './radios.js';
 
@@ -15,7 +14,7 @@ const steps = [10, 100, 1000, 5000, 25000 / 3, 10000, 12500, 25000, 50000, 10000
 const usual = hz => hz < 108e6 && hz > 87.5e6 ? { mode: 'wfm', step: 100000, squelch: 0 } : hz >= 108e6 && hz < 137e6 || hz >= 225e6 && hz < 400e6 || hz >= 960e6 && hz < 1215e6 ? { mode: 'am', step: 25000, squelch: -1 }
   : hz < 30e6 ? { mode: hz < 1.8e6 ? 'am' : 'usb', step: 1000, squelch: 0 } : { mode: 'nfm', step: 12500, squelch: 6 };
 
-let selected = store('radio'), active = false, scope, channel, analyser = null, tapped = 0;
+let selected = store('radio'), active = false, scope, channel, meter, analyser = null, tapped = 0;
 const sets = {}; // radio → its dial { freq, mode, width, squelch, step }
 const own = {}; // radio → id of the receiver that plays it
 const views = {}; // radio → visible part of its spectrum
@@ -251,6 +250,7 @@ function buildDial() {
   $('step').append(...steps.map(s => el('option', { value: Math.round(s) }, s < 1000 ? `${s} Hz` : khz(s))));
   $('step').onchange = e => set({ step: steps.find(s => Math.round(s) === +e.target.value) });
   $('squelch').oninput = e => set({ squelch: +e.target.value });
+  $('sq-auto').onclick = () => set({ squelch: dial().squelch < 0 ? 10 : -1 });
   const press = [['listen', 'mute', () => listen()], ['tape', 'record', tape], ['down', 'left', () => stepBy(-1)], ['up', 'right', () => stepBy(1)], ['seek-down', 'prev', () => seek(-1)], ['seek-up', 'next', () => seek(1)], ['keep', 'bookmark', () => edit(channelAt(dial()) || { ...dial(), temp: true, radio: '' })]];
   for (const [id, i, fn] of press) { $(id).prepend(icon(i)); $(id).onclick = fn; }
 }
@@ -262,13 +262,15 @@ const show_ = (id, v) => { $(id).hidden = !v; };
 function drawDial() {
   const d = dial(), r = current();
   if (!d || !r || !active) return;
-  const beacon = adsb(r), hz = beacon ? 1090e6 : d.freq, s = String(hz).padStart(10, '0'), box = $('rx-radio'), key = badge(r).outerHTML + title(r);
+  const beacon = adsb(r), hz = beacon ? 1090e6 : d.freq, s = String(hz).padStart(10, '0'), key = badge(r).outerHTML + title(r);
   let lead = true;
-  if (box.key !== key) { box.key = key; box.replaceChildren(badge(r), title(r)); }
+  const on = $('rx-radio');
+  if (on.key !== key) { on.key = key; on.replaceChildren(badge(r), title(r)); }
   for (const n of [$('rx'), $('desk')]) { n.classList.toggle('adsb', beacon); n.classList.toggle('dark', !running(r)); }
   text($('s-of'), `${mhz(hz)} MHz`);
+  const by = $('s-by'); if (by.key !== key) { by.key = key; by.replaceChildren(badge(r)); by.title = `Measured by ${title(r)}`; }
   $('digits').querySelectorAll('.digit').forEach((n, i) => { if (s[i] !== '0' || i > 2) lead = false; text(n, s[i]); n.classList.toggle('lead', lead); n.classList.toggle('first', i === 0); });
-  const known = channelAt(d), place = known ? null : places().find(p => Math.abs(p[0] - d.freq) < 1000);
+  const known = channelAt(d), place = known ? null : placeAt(d.freq);
   text($('dial-name'), beacon ? 'Mode S and ADS-B' : known ? known.name : place ? place[1] : bandAt(d.freq) || 'Unallocated');
   text($('dial-band'), beacon ? '1090ES' : known ? known.group || '' : place ? bandAt(d.freq) : 'Not saved');
   if (beacon) { text($('scope-notice'), ''); meaning.show(null); return; }
@@ -277,26 +279,27 @@ function drawDial() {
   if (w.key !== k) { w.key = k; w.replaceChildren(...list.map(v => el('option', { value: v }, khz(v)))); }
   w.value = width(d);
   $('step').value = Math.round(d.step);
-  if (!$('squelch').matches(':active')) $('squelch').value = d.squelch;
-  show_('sq-box', d.mode !== 'wfm'); show_('clean-box', d.mode === 'am');
+  if (!$('squelch').matches(':active')) $('squelch').value = Math.max(0, d.squelch);
+  show_('sq-box', d.mode !== 'wfm'); show_('clean-box', d.mode === 'am'); show_('sq-auto', d.mode === 'am'); $('sq-auto').setAttribute('aria-pressed', d.squelch < 0);
   $('clean').value = d.clean === 'normal' ? '' : d.clean || '';
-  text($('squelch-text'), d.squelch < 0 ? 'auto' : d.squelch ? `+${d.squelch} dB` : 'open');
+  text($('squelch-text'), d.squelch < 0 ? 'auto' : d.squelch ? `${d.squelch} dB` : 'open');
   const live = !!heard(), l = $('listen');
   if (l.on !== live) { l.on = live; l.firstChild.replaceWith(icon(live ? 'sound' : 'mute')); }
   l.classList.toggle('on', live); l.setAttribute('aria-pressed', live); text(l.lastChild, live ? 'Monitoring' : 'Monitor'); l.disabled = !running(r);
   if ($('keep').known !== !!known) { $('keep').known = !!known; $('keep').replaceChildren(icon(known ? 'edit' : 'bookmark'), el('span', {}, known ? 'Edit' : 'Save')); $('keep').dataset.tip = known ? 'Edit this channel' : 'Save as a channel'; }
   show_('tape', live || audio.taping);
-  $('tape').classList.toggle('taping', !!audio.taping); text($('tape').lastChild, audio.taping ? `Stop ${Math.floor((Date.now() - audio.taping.since) / 1000)} s` : 'Record');
-  text($('scope-notice'), running(r) ? covers(r, d.freq) ? '' : `${mhz(d.freq)} MHz is outside this radio's window. Click the spectrum to tune within it.` : { off: 'This radio is off.', missing: 'This radio is not connected.', starting: 'Starting…', error: r.health.error }[r.health.state] || '');
-  meaning.show({ hz: d.freq, mode: d.mode, known, covered: running(r) && covers(r, d.freq) });
+  $('tape').classList.toggle('taping', !!audio.taping); text($('tape').lastChild, audio.taping ? `${Math.floor((Date.now() - audio.taping.since) / 1000)} s` : 'Record');
+  text($('scope-notice'), running(r) ? scope.late ? `No data from this radio for ${Math.floor(scope.late)} s` : covers(r, d.freq) ? '' : `${mhz(d.freq)} MHz is outside this radio's window. Click the spectrum to tune within it.` : { off: 'This radio is off.', missing: 'This radio is not connected.', starting: 'Starting…', error: r.health.error }[r.health.state] || '');
+  meaning.show({ hz: d.freq, mode: d.mode, radio: r.id, covered: running(r) && covers(r, d.freq) });
 }
 function tape() { const d = dial(); audio.tape(heard(), `${title(current())} ${mhz(d.freq)} ${new Date().toISOString().slice(0, 19).replace(/:/g, '')}Z`); drawDial(); }
 function retune() {
   const r = current(), d = dial();
   if (!active || !r) return;
-  if (adsb(r)) { channel.stop(); return; }
+  if (adsb(r)) { channel.stop(); meter.stop(); return; }
   const rate = d.mode === 'wfm' ? 240000 : 48000;
   if (running(r) && covers(r, d.freq, rate * .8)) channel.tune(r.id, d.freq, rate); else channel.stop();
+  if (running(r) && covers(r, d.freq)) meter.tune(r.id, d); else meter.stop();
 }
 
 /* ---- where to go ---- */
@@ -312,6 +315,8 @@ export function places() { // [frequency, name, kind]
   out.push([121.5e6, 'Emergency', 'Everywhere'], [123.45e6, 'Air to air', 'Everywhere'], [162.4e6, 'Weather radio', 'Everywhere'], [162.475e6, 'Weather radio', 'Everywhere'], [162.55e6, 'Weather radio', 'Everywhere'], [156.8e6, 'Marine channel 16', 'Everywhere'], [131.55e6, 'ACARS', 'Everywhere'], [136.975e6, 'VDL mode 2', 'Everywhere'], [1090e6, 'ADS-B', 'Everywhere'], [8.891e6, 'HF North Atlantic', 'Everywhere']);
   return places.list = out;
 }
+// placeAt names a frequency. On the navigation band a beacon goes first.
+export function placeAt(hz) { const all = places().filter(p => Math.abs(p[0] - hz) < 1000); return hz >= 108e6 && hz < 118e6 && all.find(p => p[2] === 'Navaids nearby') || all[0]; }
 // parse reads a frequency as people type it: MHz, kHz from 6100 up, or hertz.
 const parse = q => { const v = parseFloat(q.replace(',', '.')); return /^[0-9.,]+( *[mk]?hz)?$/i.test(q) && v > 0 ? Math.round(/k/i.test(q) ? v * 1e3 : v < 6100 ? v * 1e6 : v < 1e7 ? v * 1e3 : v) : 0; };
 function finder(open) {
@@ -420,15 +425,22 @@ function meters() {
   const t = performance.now();
   if (t - (meters.last || 0) < 45) return;
   meters.last = t;
-  const l = channel.level && t - channel.level.at < 500 ? channel.level : null, d = dial(), snr = l ? l.snr : 0;
+  const d = dial(), l = meter.now, on = l?.carrier, snr = on ? Math.max(0, l.snr) : 0;
   if (!d || adsb(current() || {})) return;
   if (snr >= held || t - heldAt > 1500) { held = snr; heldAt = t; }
-  const c = v => `${Math.min(100, v / 60 * 100)}%`;
-  $('s-bar').style.width = c(snr); $('s-peak').style.left = c(held); $('s-squelch').style.left = c(d.squelch); $('s-squelch').hidden = !(d.squelch > 0) || d.mode === 'wfm';
-  text($('s-text'), l ? snr.toFixed(0) : '–'); text($('s-word'), l ? `${readability(snr)}/5` : '–'); text($('s-level'), l ? `${l.signal.toFixed(0)} dBFS` : '–');
+  const c = v => `${Math.max(0, Math.min(100, v / 60 * 100))}%`, sig = $('sig');
+  $('s-bar').style.width = c(snr); $('s-peak').style.left = c(held); $('s-peak').hidden = !held;
+  $('s-squelch').hidden = !l || !(l.need > 0); if (l) $('s-squelch').style.left = c(l.need);
+  sig.classList.toggle('quiet', !on);
+  text($('s-text'), on ? snr.toFixed(0) : l ? 'No signal' : '–'); text($('s-unit'), on ? 'dB SNR' : l ? '' : 'no data');
+  text($('s-level'), l ? l.signal.toFixed(0) : '–'); text($('s-noise'), l ? l.noise.toFixed(0) : '–');
+  text($('s-offset'), on && d.mode === 'am' ? `${l.offset > 0 ? '+' : l.offset < 0 ? '−' : ''}${num(Math.abs(l.offset))} Hz` : '–');
+  $('s-ghost').hidden = !l?.ghost; if (l?.ghost) text($('s-ghost'), `Not a transmission: a copy of ${mhz(l.ghost)} MHz, made in the receiver`);
   const hears = heard(), rx = state.receivers.find(r => r.id === (channelAt(d)?.id || hears));
-  $('sig').classList.toggle('open', !!rx?.open); text($('s-lamp'), rx ? rx.open ? 'Squelch open' : 'Squelch closed' : '');
-  text($('s-offset'), rx?.open && d.mode === 'am' && Math.abs(rx.offset) > 20 ? `${rx.offset > 0 ? '+' : '−'}${num(Math.abs(rx.offset))} Hz` : '–');
+  sig.classList.toggle('open', !!rx?.open && rx.source === selected);
+  text($('s-lamp'), !rx?.source ? '' : rx.source !== selected ? `Sound from ${title(state.radios.find(r => r.id === rx.source) || { name: 'another radio' })}` : rx.open ? 'Squelch open' : 'Squelch closed');
+  text($('snd-cap'), hears ? 'Audio' : 'Audio, not monitored');
+  meaning.draw(l);
   const id = hears;
   if (audio.ctx && id !== tapped) {
     if (!analyser) { analyser = audio.ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = .7; }
@@ -449,7 +461,7 @@ export const shown = () => !!(current() && scope.sock);
 export function show(on) {
   active = on;
   if (!scope) return;
-  if (!on) { scope.close(); channel.stop(); meaning.show(null); return; }
+  if (!on) { scope.close(); channel.stop(); meter.stop(); meaning.show(null); return; }
   if (!current() && state.radios.length) selected = (state.radios.find(r => running(r) && !adsb(r)) || state.radios[0]).id;
   if (current()) select(selected);
 }
@@ -472,6 +484,7 @@ export function start() {
   });
   scope.split = store('split') ?? .4;
   channel = new Channel($('channel'), () => { const d = dial(); return d && edges(d); });
+  meter = new Meter();
   buildDial(); buildDisplay(); buildFind(); pointing();
   document.addEventListener('pointerdown', e => { if (!e.target.closest('#find')) finder(false); if (!e.target.closest('#display-tools, #zoom')) $('display-tools').hidden = true; });
   // A radio that was locked again has left what the VFO was playing.
@@ -480,6 +493,7 @@ export function start() {
   // Somebody may have changed the channel elsewhere.
   on('receivers receiver', () => { if (keeping) return; for (const d of Object.values(sets)) { const c = channelAt(d); if (c) Object.assign(d, ofChannel(c)); } });
   on('receivers receiver listening taping', () => { if (active) drawDial(); });
-  setInterval(() => active && audio.taping && drawDial(), 500);
+  let was = 0;
+  setInterval(() => { if (active && (audio.taping || scope.late || was)) { was = scope.late; scope.dirty = true; drawDial(); } }, 500);
   requestAnimationFrame(meters);
 }

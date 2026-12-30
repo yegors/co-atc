@@ -16,10 +16,10 @@ const trace = [], STEP = 50, WIDE = 3; // one bar for each step of time
 
 // monitored lists everything that is heard: saved channels and frequencies.
 function monitored() {
-  const free = receiver.sounds().map(x => ({ ...x, name: stations.get(x.freq) || receiver.places().find(p => Math.abs(p[0] - x.freq) < 1000)?.[1] || (x.mode === 'wfm' ? 'FM station' : bandAt(x.freq) || x.mode.toUpperCase()), free: true, live: !!x.source, note: x.source ? x.pinned ? 'held' : x.mode.toUpperCase() : 'no radio' }));
+  const free = receiver.sounds().map(x => ({ ...x, name: stations.get(x.freq) || receiver.placeAt(x.freq)?.[1] || (x.mode === 'wfm' ? 'FM station' : bandAt(x.freq) || x.mode.toUpperCase()), free: true, live: !!x.source, note: x.source ? x.pinned ? 'held' : x.mode.toUpperCase() : 'no radio' }));
   return [...state.receivers.filter(r => !r.temp && audio.listening.has(r.id)).map(r => {
     const s = onAir(r.id), who = s && match(r.freq, s.offset), t = lastHeard(r);
-    return { id: r.id, freq: r.freq, name: r.name, source: r.source, live: !!s, since: s?.since, color: who?.color, note: s ? who?.name || 'New TX' : !r.source ? 'no radio' : t ? ago(realNow() - t) : '–' };
+    return { id: r.id, freq: r.freq, name: r.name, source: r.source, live: !!s, since: s?.since, color: who?.color, note: s ? who?.name || 'RX' : !r.source ? 'no radio' : t ? ago(realNow() - t) : '–' };
   }), ...free].sort((a, b) => a.freq - b.freq);
 }
 const held = r => audio.solo && audio.solo !== r.id;

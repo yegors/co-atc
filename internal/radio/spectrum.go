@@ -82,7 +82,7 @@ func (s *spectrum) reduce(a, b, w int, scale float64) []uint8 {
 
 // add accumulates one FFT frame and emits a display frame when due. It costs
 // nothing while nobody is watching.
-func (s *spectrum) add(x []complex64, center uint64, rate uint32) {
+func (s *spectrum) add(x []complex64, center uint64, rate uint32, skew float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.subs) == 0 {
@@ -116,7 +116,8 @@ func (s *spectrum) add(x []complex64, center uint64, rate uint32) {
 	s.last = now
 	// Hann windowing halves the amplitude of a tone.
 	scale := 4 / (float64(s.count) * float64(n) * float64(n))
-	bin, bottom := float64(rate)/float64(n), float64(center)-float64(rate)/2
+	span := float64(rate) / skew // the clock is not exact
+	bin, bottom := span/float64(n), float64(center)-span/2
 	overview := s.reduce(0, n, overviewBins, scale)
 	for v := range s.subs {
 		a, b := 0, n
