@@ -88,11 +88,15 @@ func manual(c ReceiverConfig) float64 {
 	return c.Squelch
 }
 
+// steady tells of transmitters whose carrier is not a fault when nobody speaks:
+// broadcasts, and beacons, which send no more than their name in Morse.
+func steady(c ReceiverConfig) bool { return c.NoLog || c.Freq >= 108e6 && c.Freq < 118e6 }
+
 func newSound(c ReceiverConfig) sound {
 	if c.Mode == dsp.AM {
 		v := dsp.NewAMVoice(c.Width, c.Squelch)
 		v.Clean.Amount = amounts[c.Clean]
-		v.Steady = c.NoLog
+		v.Steady = steady(c)
 		return v
 	}
 	p := &plain{Voice: dsp.NewVoice(c.Mode, c.Width, manual(c))}
@@ -192,7 +196,7 @@ func (rx *Receiver) retune(c ReceiverConfig) bool {
 		case *dsp.AMVoice:
 			v.Squelch = c.Squelch
 			v.Clean.Amount = amounts[c.Clean]
-			v.Steady = c.NoLog
+			v.Steady = steady(c)
 		case *plain:
 			v.Squelch = manual(c)
 		}
