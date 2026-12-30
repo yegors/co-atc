@@ -44,7 +44,7 @@ go run ./cmd/modestest -aircraft recording.cu8    # decode a 2.4 MS/s recording 
 
 ## Rules that matter most
 
-- **Receive only.** No transmit code, and bias tee stays off.
+- **Receive only.** No transmit code, and bias tee is off unless the user turns it on.
 - **No copied code from GPL projects.** Learn from them, write your own, and credit the idea in a comment and in [CREDITS.md](CREDITS.md).
 - **Never hide missing samples or unknown values.** Gaps are passed on; unknown is `nil`, not zero.
 - **Live data waits for nobody:** no client, disk or network may hold it up.

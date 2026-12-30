@@ -15,6 +15,7 @@ A complete rewrite. co-atc now runs the radios itself and needs no other program
 - Winds aloft measured by aircraft.
 - LAN API: raw IQ with start times and known gaps, recordings, audio, spectrum, events, 24 hours of raw messages, rtl_tcp and Beast.
 - Settings in the browser, applied at once.
+- Antenna power (bias tee) for each radio, for an amplifier fed through its cable. Off by default.
 
 ### Changed
 

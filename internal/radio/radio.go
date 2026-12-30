@@ -31,7 +31,8 @@ type Config struct {
 	Antenna string         `json:"antenna"`  // what is connected; shown to users
 	TCPPort int            `json:"tcp_port"` // rtl_tcp compatible server, 0 = off
 	VFO     *VFO           `json:"vfo,omitempty"`
-	Auto    bool           `json:"auto"` // locked to the airband: co-atc chooses the frequency within it
+	BiasTee bool           `json:"bias_tee"` // power on the antenna line, for an amplifier up there
+	Auto    bool           `json:"auto"`     // locked to the airband: co-atc chooses the frequency within it
 }
 
 // VFO is how a radio was last used for listening. Each radio remembers its
@@ -196,6 +197,7 @@ func (r *Radio) stream(ctx context.Context) error {
 		r.mu.Lock()
 		r.dev = nil
 		r.mu.Unlock()
+		_ = dev.SetBiasTee(false) // the chip would keep it on
 		dev.Close()
 	}()
 
@@ -212,6 +214,11 @@ func (r *Radio) stream(ctx context.Context) error {
 	for _, g := range r.caps.Gains {
 		if err == nil {
 			err = dev.SetGain(g.Name, cfg.Gains[g.Name]) // in full: overload is measured anew
+		}
+	}
+	if err == nil && cfg.BiasTee && r.caps.BiasTee { // drivers start with it off
+		if err = dev.SetBiasTee(true); err == nil {
+			r.log.Info("antenna power", "on", true)
 		}
 	}
 	r.mu.Unlock()
@@ -457,6 +464,7 @@ type Change struct {
 	Antenna *string        `json:"antenna"`
 	TCPPort *int           `json:"tcp_port"`
 	VFO     *VFO           `json:"vfo"`
+	BiasTee *bool          `json:"bias_tee"`
 	Auto    *bool          `json:"auto"`
 	Who     string         `json:"who"` // must match the reservation, if any
 }
@@ -464,7 +472,7 @@ type Change struct {
 func (r *Radio) apply(c Change) (Config, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil
+	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil || c.BiasTee != nil
 	if touches && r.hold.active() && r.hold.Who != c.Who {
 		return r.cfg, &ReservedError{r.hold}
 	}
@@ -484,6 +492,12 @@ func (r *Radio) apply(c Change) (Config, error) {
 	}
 	if c.Auto != nil {
 		next.Auto = *c.Auto
+	}
+	if c.BiasTee != nil {
+		if *c.BiasTee && len(r.caps.Rates) > 0 && !r.caps.BiasTee {
+			return r.cfg, errors.New("this radio cannot power an antenna")
+		}
+		next.BiasTee = *c.BiasTee
 	}
 	if c.PPM != nil {
 		if !(math.Abs(*c.PPM) <= 200) {
@@ -547,6 +561,20 @@ func (r *Radio) adopt(next Config) error {
 		if old.Gains[name] != v {
 			if err := r.dev.SetGain(name, r.trimmed(name, v)); err != nil {
 				return err
+			}
+		}
+	}
+	if next.BiasTee != old.BiasTee {
+		if err := r.dev.SetBiasTee(next.BiasTee); err != nil {
+			return err
+		}
+		r.log.Info("antenna power", "on", next.BiasTee)
+		if !next.BiasTee && r.cut > 0 { // the overload was the amplifier's: measure it anew
+			r.cut, r.quiet, r.cutWait, r.health.GainCut = 0, 0, 0, 0
+			for name, v := range next.Gains {
+				if err := r.dev.SetGain(name, v); err != nil {
+					return err
+				}
 			}
 		}
 	}

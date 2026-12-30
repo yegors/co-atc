@@ -195,6 +195,11 @@ function setJob(r, k) {
   else if (isAdsb(r)) tuneFrom(r, 98.1e6);
   else change(r, { auto: false }, true);
 }
+// power puts voltage on the antenna line, or takes it off.
+async function power(r, on) {
+  if (!on || await ask(`Power the antenna line of ${title(r)}?`, 'This puts a direct voltage (bias tee) on the antenna connector, for an amplifier that is fed through its cable. Do not turn it on if the line leads to an antenna or a device that shorts it or cannot take it.', 'Turn on')) await change(r, { bias_tee: on });
+  drawFront();
+}
 async function tuneFrom(r, hz) { if (await change(r, { freq: Math.round(hz), auto: false })) { receiver.select(r.id); fits(); } }
 function drawFront() {
   const r = current(), now = current, box = front;
@@ -217,6 +222,7 @@ function drawFront() {
         el('form', { class: 'kv', onsubmit: e => { e.preventDefault(); const v = parseFloat($('fe-center').value.replace(',', '.')); $('fe-center').blur(); if (v > 0) tuneFrom(now(), v * 1e6); } }, el('span', {}, 'Centre'), el('input', { id: 'fe-center', inputMode: 'decimal', ariaLabel: 'Centre frequency in MHz', onblur: () => setTimeout(drawFront) }), el('small', {}, 'MHz')),
         el('label', { class: 'kv' }, el('span', { 'data-term': 'bandwidth' }, 'Sample rate'), el('select', { id: 'fe-rate', onchange: async e => { if (!await change(now(), { rate: +e.target.value })) drawFront(); } }, ...r.caps.rates.map(v => el('option', { value: v }, `${v / 1e6} MS/s${v > r.caps.alone_rate ? ', needs its own USB bus' : ''}`)))),
         el('p', { class: 'note warn', id: 'fe-usb' }),
+        ...(r.caps.bias_tee ? [el('label', { class: 'gain', title: 'Voltage on the antenna connector (bias tee), for an amplifier fed through its cable' }, el('span', {}, 'Antenna power'), el('input', { type: 'checkbox', class: 'switch', id: 'fe-bias', onchange: e => power(now(), e.target.checked) }), el('output'))] : []),
         more('gain', 'Gain', ...rows, el('div', { class: 'adc', title: 'RMS level at the converter' }, el('span', {}, 'ADC level'), el('div', { class: 'adcbar' }, el('i')), el('output')), el('p', { class: 'note', id: 'fe-advice' })),
         more('health', 'Status', el('dl', { id: 'fe-health' }))] : []),
       el('p', { class: 'row' }, el('button', { type: 'button', id: 'fe-power', onclick: () => { const c = now(); change(c, { enabled: !c.enabled }); } }), el('button', { type: 'button', onclick: () => setup(now()) }, 'Settings…'), el('button', { type: 'button', id: 'fe-release', onclick: () => api('DELETE', `/radios/${now().id}/reservation?who=${encodeURIComponent(now().reservation?.who || '')}`).catch(() => {}) }, 'Release'))]);
@@ -230,6 +236,8 @@ function drawFront() {
   $('fe-center').disabled = j !== 'Free';
   if (document.activeElement !== $('fe-rate')) $('fe-rate').value = r.rate;
   $('fe-rate').disabled = !!r.reservation;
+  const bias = $('fe-bias');
+  if (bias) { if (!document.querySelector('dialog[open]')) bias.checked = r.bias_tee; bias.disabled = !!r.reservation; text(bias.nextSibling, r.bias_tee ? 'on' : 'off'); }
   $('fe-usb').hidden = !(r.health.overruns > 5);
   text($('fe-usb'), 'USB cannot carry this rate next to the other devices on its bus. Every gap adds noise around strong signals. Lower the rate, or move another radio to a different USB bus.');
   for (const i of box.querySelectorAll('[data-gain]')) {

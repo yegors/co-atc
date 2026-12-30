@@ -41,7 +41,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 - Interface colours: green active, cyan set by crew, amber caution, red warning, magenta predicted.
 - Never hide missing samples: whoever passes samples on must pass on gaps too (`gap` of a tap).
 - Unknown is `nil`, never zero. Every value has a receive time.
-- Receive only. No transmit code; bias tee stays off.
+- Receive only. No transmit code; bias tee is off by default; never turn it on without the user.
 - Radios page: every element has one place. Top is where (frequencies), right is which radio, its signal and the sound, middle is what (receiver, view). A choice in one updates the others; background events never switch the view.
 - Do not copy code from GPL projects. Credit ideas in a comment and in CREDITS.md.
 - No runtime dependencies on other programs, CDNs or config files.

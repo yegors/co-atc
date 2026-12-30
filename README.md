@@ -173,7 +173,7 @@ Start with one RTL-SDR and a 1090 MHz antenna for aircraft, and add a second rad
 - An FM band-stop filter helps wherever broadcast stations are strong.
 - With four radios and 130 channels, expect a load of about two processor cores.
 
-co-atc only receives. It contains no code to transmit, and antenna power (bias tee) is always off.
+co-atc only receives. It contains no code to transmit, and antenna power (bias tee) is off unless you turn it on for a radio.
 
 ## How it works
 
