@@ -29,7 +29,7 @@ function playing(list) {
   if (clip) return [`${mhz(clip.freq)} ${clip.name}`, `Replay of ${new Date(clip.at).toISOString().slice(11, 19)}Z, ${speaker(clip).name}`, speaker(clip).color, 'live'];
   const open = list.filter(r => r.live && !held(r)), voices = open.filter(r => !r.free).sort((a, b) => b.since - a.since), r = voices[0] || open.find(x => x.dial) || open[0];
   if (r) return [`${mhz(r.freq)} ${r.name}`, `${r.free ? 'Playing' : `${r.note}, ${Math.max(0, realNow() - r.since).toFixed(0)} s`}${open.length > 1 ? `, ${open.length - 1} more` : ''}`, r.color || (r.free ? 'var(--dial)' : 'var(--go)'), 'live'];
-  if (!list.length) return ['Nothing monitored', 'Press Monitor on a channel to hear it', 'var(--edge)', ''];
+  if (!list.length) return ['Nothing monitored', 'Press Monitor to listen', 'var(--edge)', ''];
   const last = [...said.values()].filter(t => list.some(r => r.id === t.receiver)).reduce((a, b) => a && a.id > b.id ? a : b, null);
   return ['No one is speaking', last ? `Last: ${last.name}, ${ago(realNow() - seconds(last.at) - last.seconds)} ago` : 'Waiting for the first call', 'var(--edge)', ''];
 }

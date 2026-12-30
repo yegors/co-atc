@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -102,22 +103,27 @@ func (a *App) datalink(ctx context.Context) {
 }
 
 func (a *App) dataChannel(ctx context.Context, freq uint64) {
-	d := vdl2.NewDemod()
-	a.receive(ctx, freq, vdl2.Rate, dataWidth, func(id string) {
-		a.data.mu.Lock()
-		a.data.on[freq] = id
-		a.data.mu.Unlock()
-	}, func(id string, iq []complex64, at time.Time) {
-		if !a.Settings().Datalink.Enabled {
-			return
-		}
-		d.Process(iq, func(b vdl2.Burst) { a.burst(b, freq, id, at) })
+	again(ctx, func() bool {
+		d := vdl2.NewDemod()
+		return a.receive(ctx, freq, vdl2.Rate, dataWidth, func(id string) {
+			a.data.mu.Lock()
+			a.data.on[freq] = id
+			a.data.mu.Unlock()
+		}, func(id string, iq []complex64, at time.Time) {
+			if !a.Settings().Datalink.Enabled {
+				return
+			}
+			d.Process(iq, func(b vdl2.Burst) { a.burst(b, freq, id, at) })
+		})
 	})
 }
 
 // receive hands a band to fn in pieces of 20 ms, in a goroutine of its own
 // with a short queue, so that slow work costs samples here and nowhere else.
-func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float64, source func(string), fn func(id string, iq []complex64, at time.Time)) {
+// It returns when ctx ends, or with false when fn has failed.
+func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float64, source func(string), fn func(id string, iq []complex64, at time.Time)) (ok bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	type block struct {
 		iq []complex64
 		at time.Time
@@ -155,9 +161,35 @@ func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return true
 		case b := <-queue:
-			fn(b.id, b.iq, b.at)
+			if !a.contain(freq, func() { fn(b.id, b.iq, b.at) }) {
+				return false
+			}
+		}
+	}
+}
+
+// contain runs a decoder. What comes off the air can be anything, and a
+// mistake in reading it must not take the station down.
+func (a *App) contain(freq uint64, work func()) (ok bool) {
+	defer func() {
+		if e := recover(); e != nil {
+			a.log.Error("decoder failed, starting it again", "freq", freq, "error", e, "stack", string(debug.Stack()))
+			ok = false
+		}
+	}()
+	work()
+	return true
+}
+
+// again repeats a receiver that failed, with a new decoder, after a pause.
+func again(ctx context.Context, run func() bool) {
+	for !run() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
 		}
 	}
 }
@@ -374,17 +406,21 @@ func (a *App) Decode(ctx context.Context, kind string, freq uint64, emit func(an
 		if freq < 108e6 || freq > 118e6 {
 			return errors.New("beacons are between 108 and 118 MHz")
 		}
-		d := beacon.New()
-		a.receive(ctx, freq, beacon.Rate, 24000, nil, func(_ string, iq []complex64, _ time.Time) {
-			d.Process(iq, func(r beacon.Reading) { emit(r) })
+		again(ctx, func() bool {
+			d := beacon.New()
+			return a.receive(ctx, freq, beacon.Rate, 24000, nil, func(_ string, iq []complex64, _ time.Time) {
+				d.Process(iq, func(r beacon.Reading) { emit(r) })
+			})
 		})
 	case "fm":
 		if freq < 64e6 || freq > 108e6 {
 			return errors.New("broadcast stations are between 64 and 108 MHz")
 		}
-		d := rds.New()
-		a.receive(ctx, freq, rds.Rate, 200000, nil, func(_ string, iq []complex64, _ time.Time) {
-			d.Process(iq, func(s rds.Station) { emit(s) })
+		again(ctx, func() bool {
+			d := rds.New()
+			return a.receive(ctx, freq, rds.Rate, 200000, nil, func(_ string, iq []complex64, _ time.Time) {
+				d.Process(iq, func(s rds.Station) { emit(s) })
+			})
 		})
 	default:
 		return errors.New("kind must be beacon or fm")

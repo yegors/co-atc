@@ -323,7 +323,7 @@ export function start() {
   $('vw-fold').onclick = () => fold(!folded); $('vw-none').lastChild.onclick = () => assign(stage);
   fold(folded);
   sound.start();
-  on('radios status settings', () => { if (active) { if (!current()) receiver.show(true); drawCards(); drawTabs(); } });
+  on('radios status settings', () => { if (active) { if (!receiver.shown()) receiver.show(true); drawCards(); drawTabs(); } });
   // Remember where one was in each band.
   on('tuned', hz => { if (!active) return; const s = band.segmentAt(hz)[3]; if (s) store('last', { ...(store('last') || {}), [s]: hz }); drawTabs(); });
   on('receivers', () => { audio.known(new Set(state.receivers.map(r => r.id))); if (active) { drawTabs(); drawCards(); } });

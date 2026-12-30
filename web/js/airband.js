@@ -57,7 +57,7 @@ function row() {
 function drawRows() {
   if (!active) return;
   const rows = list();
-  if (!current() && rows.length) chosen = rows[0].id;
+  if (!current() && rows.length) chosen = (rows.find(r => r.source && !r.minor) || rows.find(r => r.source) || rows[0]).id;
   sync($('ab-rows'), rows, r => r.id, row, (n, r) => {
     const [ear, main] = n.children, [f, name, group, lvl, db, st] = main.children, s = onAir(r.id), heard = audio.listening.has(r.id), t = lastHeard(r);
     n.className = `${s ? 'open' : ''} ${heard ? 'heard' : ''} ${r.source ? '' : 'off'} ${r.id === chosen ? 'on' : ''}`;

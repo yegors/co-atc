@@ -118,6 +118,10 @@ export function marks(name) { for (const b of $('bd-names').children) b.setAttri
 export function start(options) {
   o = options; canvas = $('band-view');
   $('bd-names').append(...segments.map(s => el('button', { type: 'button', 'data-k': s[3], title: `${s[5]}, ${s[0]} to ${s[1]} MHz`, ariaLabel: s[5], style: `left:${s.at * 100}%;width:${s.share * 100}%`, onclick: () => o.band(s) }, s[3])));
+  // Half a name is worse than none; the title still has it.
+  const words = document.createRange(), names = $('bd-names');
+  const tight = () => { for (const b of names.children) { words.selectNodeContents(b); b.classList.toggle('tight', words.getBoundingClientRect().width > b.clientWidth); } };
+  new ResizeObserver(tight).observe(names); document.fonts.addEventListener('loadingdone', tight);
   const pos = e => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }, W = () => canvas.clientWidth;
   const loose = r => !r.auto && !r.reservation && state.status?.adsb.radio !== r.id;
   canvas.onpointerdown = e => {

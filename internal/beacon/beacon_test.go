@@ -112,3 +112,18 @@ func TestVORSidesAndReflection(t *testing.T) {
 		}
 	}
 }
+
+// Bearings next to north lean across the ends of the table.
+func TestBearingAcrossNorth(t *testing.T) {
+	for want := 0; want < 120; want++ {
+		for lag := -3; lag <= 3; lag++ {
+			var fit [2][120]float64
+			fit[0][(want+lag+120)%120] = 10
+			fit[1][(want-lag+120)%120] = 10
+			deg, _, _, _ := bearing(&fit)
+			if d := math.Abs(math.Remainder(deg-float64(3*want), 360)); d > 3 {
+				t.Errorf("bearing %d with lag %d: got %.1f", 3*want, lag, deg)
+			}
+		}
+	}
+}

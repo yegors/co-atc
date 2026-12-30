@@ -557,10 +557,16 @@ func (r *Radio) adopt(next Config) error {
 	if r.dev == nil {
 		return nil
 	}
-	for name, v := range next.Gains {
-		if old.Gains[name] != v {
-			if err := r.dev.SetGain(name, r.trimmed(name, v)); err != nil {
-				return err
+	if !maps.Equal(next.Gains, old.Gains) {
+		if r.cut > 0 { // the overload belonged to the old gain: measure it anew
+			r.cut, r.quiet, r.cutWait, r.health.GainCut = 0, 0, 0, 0
+			old.Gains = nil
+		}
+		for name, v := range next.Gains {
+			if was, ok := old.Gains[name]; !ok || was != v {
+				if err := r.dev.SetGain(name, v); err != nil {
+					return err
+				}
 			}
 		}
 	}

@@ -443,6 +443,9 @@ function meters() {
 
 function drawAll() { if (!active) return; drawDial(); drawDisplay(); show_('overview', !!scope.view); }
 
+// shown is whether the spectrum of a radio is open. The remembered radio is
+// chosen before the radios are known, so being chosen says nothing.
+export const shown = () => !!(current() && scope.sock);
 export function show(on) {
   active = on;
   if (!scope) return;

@@ -251,7 +251,8 @@ func bearing(fit *[2][120]float64) (deg, lean, peak, rival float64) {
 	}
 	// Between the 3 degree steps: each side's own top.
 	top := func(f *[120]float64, k int) float64 {
-		l, m, h := f[(k+119)%120], f[(k+120)%120], f[(k+1)%120]
+		// k can lie past either end; the angle keeps that, so that both can be averaged
+		l, m, h := f[(k+119)%120], f[(k+120)%120], f[(k+121)%120]
 		if c := l - 2*m + h; c < 0 {
 			return 3 * (float64(k) + math.Max(-.5, math.Min(.5, .5*(l-h)/c)))
 		}
