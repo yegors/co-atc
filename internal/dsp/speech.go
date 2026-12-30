@@ -17,6 +17,7 @@ const (
 // AMVoice turns what one or more antennas hear on an AM channel into speech.
 type AMVoice struct {
 	Squelch float64 // dB above the noise in the filter; 0 = always open; Auto
+	Steady  bool    // a broadcast that never pauses: its carrier is no fault, however faint the speech
 	Clean   *Cleaner
 	Share   []float64 // part of each antenna in the sound, own one first
 	CN0     float64   // of the sum, dB-Hz; 0 without a carrier
@@ -35,8 +36,9 @@ type AMVoice struct {
 	good  int // ms the carrier has been there
 	gone  int // ms since it was
 	fade  float32
-	rest  int // frames still inside the cleaner
-	lone  int // ms of carrier without speech
+	mute  float32 // 1 while a carrier without speech is kept silent
+	rest  int     // frames still inside the cleaner
+	lone  int     // ms of carrier without speech
 	dead  bool
 	clock int
 	flags bool
@@ -106,7 +108,7 @@ func (v *AMVoice) Process(z []complex64, sec float64, out []float32) ([]float32,
 	v.gate()
 
 	target := float32(0)
-	if v.open && !v.dead && (v.CN0 > 0 || v.Squelch == 0) {
+	if v.open && (v.CN0 > 0 || v.Squelch == 0) {
 		target = 1
 	}
 	for i := range v.sum.Voice {
@@ -123,7 +125,17 @@ func (v *AMVoice) Process(z []complex64, sec float64, out []float32) ([]float32,
 	if v.rest > 0 {
 		v.rest--
 		v.Clean.Expect = float64(v.sum.Power) / v.width * AudioRate
+		from := len(out)
 		out = v.Clean.Process(v.voice, v.noise, target > 0, out)
+		// Muted only now, so that the cleaner still notices when somebody speaks.
+		still := float32(0)
+		if v.dead {
+			still = 1
+		}
+		for i := from; i < len(out); i++ {
+			v.mute += (still - v.mute) / 40
+			out[i] *= 1 - v.mute
+		}
 	} else {
 		out = append(out, make([]float32, CleanHop)...)
 	}
@@ -159,7 +171,7 @@ func (v *AMVoice) gate() {
 	}
 	// A carrier that never says anything is a fault or interference.
 	if v.open && v.Squelch < 0 {
-		if v.Clean.Voice > .3 {
+		if v.Steady || v.Clean.Voice > .3 {
 			v.lone, v.dead = 0, false
 		} else if v.lone++; v.lone > deadTime {
 			v.dead = true

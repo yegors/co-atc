@@ -92,6 +92,7 @@ func newSound(c ReceiverConfig) sound {
 	if c.Mode == dsp.AM {
 		v := dsp.NewAMVoice(c.Width, c.Squelch)
 		v.Clean.Amount = amounts[c.Clean]
+		v.Steady = c.NoLog
 		return v
 	}
 	p := &plain{Voice: dsp.NewVoice(c.Mode, c.Width, manual(c))}
@@ -191,6 +192,7 @@ func (rx *Receiver) retune(c ReceiverConfig) bool {
 		case *dsp.AMVoice:
 			v.Squelch = c.Squelch
 			v.Clean.Amount = amounts[c.Clean]
+			v.Steady = c.NoLog
 		case *plain:
 			v.Squelch = manual(c)
 		}
