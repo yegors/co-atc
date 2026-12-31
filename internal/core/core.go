@@ -59,6 +59,7 @@ type App struct {
 	internet    bool // aircraft currently come from the internet
 	started     time.Time
 	data        datalog
+	sat         satlog
 }
 
 // Open prepares everything stored in dir. Nothing runs until Start.
@@ -89,6 +90,7 @@ func Open(dir string, log *slog.Logger) (*App, error) {
 	}
 	a.data.on, a.data.seen, a.data.used = map[uint64]string{}, map[uint64]int{}, map[uint64]int{}
 	a.restoreData()
+	a.restoreNotices()
 	a.connect()
 	return a, nil
 }
@@ -144,7 +146,7 @@ func (a *App) Start(ctx context.Context) error {
 			a.log.Warn("Beast output is off", "error", err) // another decoder may be running
 		}
 	}
-	for _, run := range []func(context.Context){a.ADSB.Run, a.Messages.Run, a.Comms.Run, a.History.Run, a.Weather.Run, a.borrow, a.think, a.stream, a.datalink} {
+	for _, run := range []func(context.Context){a.ADSB.Run, a.Messages.Run, a.Comms.Run, a.History.Run, a.Weather.Run, a.borrow, a.think, a.stream, a.datalink, a.satellites} {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); run(ctx) }()
 	}

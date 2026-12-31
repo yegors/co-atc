@@ -69,6 +69,10 @@ The live 1090 MHz feed with decoded values, reception per aircraft, and any mess
 
 ![Live Mode S messages, with one message shown as pulses, bits and named fields](docs/images/adsb.webp)
 
+### Satellites
+
+With an L-band antenna on a cheap dongle: controller messages, weather and airline texts sent to aircraft over the oceans through Inmarsat, safety broadcasts to ships, Iridium satellites passing overhead, and how strongly GPS arrives. co-atc finds the signals by itself, shows what it can read with its checksums, and lists the rest as not identified.
+
 ### An API for your own projects
 
 Several programs can share each radio, along with the interface.

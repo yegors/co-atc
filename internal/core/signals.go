@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,7 +29,8 @@ type DataBurst struct {
 	Time    time.Time  `json:"time"`
 	Freq    uint64     `json:"freq"`
 	Radio   string     `json:"radio"`
-	Signal  float64    `json:"signal"` // dBFS
+	Link    string     `json:"link,omitempty"` // sat: through a satellite, otherwise VDL mode 2
+	Signal  float64    `json:"signal"`         // dBFS
 	SNR     float64    `json:"snr"`
 	Offset  float64    `json:"offset"`  // hertz off the channel
 	Error   float64    `json:"error"`   // how blurred the symbols are, 0 = perfect
@@ -68,6 +70,7 @@ const (
 type datalog struct {
 	mu   sync.Mutex
 	list []DataBurst
+	sat  []DataBurst // those through satellites, which would crowd out the others
 	join acars.Joiner
 	on   map[uint64]string // radio that covers a channel
 	seen map[uint64]int    // transmissions per channel
@@ -235,31 +238,44 @@ func (a *App) burst(b vdl2.Burst, freq uint64, id string, at time.Time) {
 		}
 		if x.Kind == "text" {
 			keep = true
-			text := x.Text
-			a.data.mu.Lock()
-			x.Group, text, x.Parts, x.Missing, x.Repeat = a.data.join.Add(acars.Part{Reg: x.Reg, Number: x.Number, Text: x.Text, More: x.More, Time: at}, t.ID)
-			a.data.mu.Unlock()
-			if x.Parts > 1 || x.Missing {
-				x.Full = text
-			}
-			m := reader.Read(x.Label, text, x.Down)
-			x.Meaning, x.Title = &m, m.Title
+			a.explain(&x, t.ID, at)
 		}
 		t.Texts = append(t.Texts, x)
 	}
+	a.logData(t, keep)
+}
+
+// explain joins a text with the parts before it and says what it means.
+func (a *App) explain(x *DataText, id int64, at time.Time) {
+	a.data.mu.Lock()
+	first, text, parts, missing, repeat := a.data.join.Add(acars.Part{Reg: x.Reg, Number: x.Number, Text: x.Text, More: x.More, Time: at}, id)
+	a.data.mu.Unlock()
+	x.Group, x.Parts, x.Missing, x.Repeat = first, parts, missing, repeat
+	if x.Parts > 1 || x.Missing {
+		x.Full = text
+	}
+	m := reader.Read(x.Label, text, x.Down)
+	x.Meaning, x.Title = &m, m.Title
+}
+
+func (a *App) logData(t DataBurst, keep bool) {
 	if keep { // the signal itself is only of interest while it is fresh
 		c := t
 		c.Symbols = nil
-		a.History.AddDatalink(t.ID, at, c)
+		a.History.AddDatalink(t.ID, t.Time, c)
 	}
 	a.data.mu.Lock()
-	a.data.seen[freq]++
-	if len(t.Texts) > 0 {
-		a.data.used[freq]++
+	list := &a.data.sat
+	if t.Link == "" {
+		list = &a.data.list
+		a.data.seen[t.Freq]++
+		if len(t.Texts) > 0 {
+			a.data.used[t.Freq]++
+		}
 	}
-	a.data.list = append(a.data.list, t)
-	if len(a.data.list) > dataKept+200 {
-		a.data.list = slices.Clone(a.data.list[200:])
+	*list = append(*list, t)
+	if len(*list) > dataKept+200 {
+		*list = slices.Clone((*list)[200:])
 	}
 	a.data.mu.Unlock()
 	a.Publish("datalink", t)
@@ -280,28 +296,67 @@ type DataChannel struct {
 
 // restoreData brings back the texts from before a restart.
 func (a *App) restoreData() {
-	list, err := history.Datalink[DataBurst](a.History, 0, 1000, "")
-	if err != nil {
-		a.log.Error("reading old texts", "error", err)
-		return
-	}
-	slices.Reverse(list)
-	a.data.list = list
-	for _, t := range list {
-		a.data.used[t.Freq]++
+	for _, link := range []string{"vhf", "sat"} {
+		list, err := a.oldData(0, 1000, "", link)
+		if err != nil {
+			a.log.Error("reading old texts", "error", err)
+			return
+		}
+		slices.Reverse(list)
+		if link == "sat" {
+			a.data.sat = list
+			continue
+		}
+		a.data.list = list
+		for _, t := range list {
+			a.data.used[t.Freq]++
+		}
 	}
 }
 
-// DataLog returns recent transmissions, of one aircraft if hex is given. With
-// a search or a time to start from, it looks in the history of seven days,
-// which has only transmissions with texts.
-func (a *App) DataLog(hex string, before int64, limit int, search string) (DataState, error) {
+func onLink(t DataBurst, link string) bool {
+	return link == "" || (t.Link == "sat") == (link == "sat")
+}
+
+// oldData reads the history, newest first. One link may fill it for hours, so
+// it goes on until it has enough of the other.
+func (a *App) oldData(before int64, limit int, search, link string) ([]DataBurst, error) {
+	out := []DataBurst{}
+	limit = max(1, min(limit, 1000))
+	term := search
+	if term == "" && link == "sat" {
+		term = `"link":"sat"`
+	}
+	for range 40 {
+		list, err := history.Datalink[DataBurst](a.History, before, 1000, term)
+		if err != nil {
+			return out, err
+		}
+		for _, t := range list {
+			if onLink(t, link) {
+				if out = append(out, t); len(out) == limit {
+					return out, nil
+				}
+			}
+		}
+		if len(list) < 1000 {
+			break
+		}
+		before = list[len(list)-1].ID
+	}
+	return out, nil
+}
+
+// DataLog returns recent transmissions, of one aircraft if hex is given, over
+// one link (vhf, sat) or all. With a search or a time to start from, it looks
+// in the history of seven days, which has only transmissions with texts.
+func (a *App) DataLog(hex string, before int64, limit int, search, link string) (DataState, error) {
 	s := DataState{Enabled: a.Settings().Datalink.Enabled, List: []DataBurst{}}
 	if before > 0 || search != "" {
 		if search == "" {
 			search = hex
 		}
-		list, err := history.Datalink[DataBurst](a.History, before, limit, search)
+		list, err := a.oldData(before, limit, search, link)
 		s.List = list
 		return s, err
 	}
@@ -310,12 +365,18 @@ func (a *App) DataLog(hex string, before int64, limit int, search string) (DataS
 	for _, f := range dataChannels {
 		s.Channels = append(s.Channels, DataChannel{f, a.data.on[f], a.data.seen[f]})
 	}
-	for i := len(a.data.list) - 1; i >= 0 && len(s.List) < limit; i-- {
-		t := a.data.list[i]
-		if hex == "" || slices.ContainsFunc(t.Texts, func(x DataText) bool { return strings.EqualFold(x.Hex, hex) }) {
-			s.List = append(s.List, t)
+	for _, list := range [][]DataBurst{a.data.list, a.data.sat} {
+		n := 0
+		for i := len(list) - 1; i >= 0 && n < limit; i-- {
+			t := list[i]
+			if onLink(t, link) && (hex == "" || slices.ContainsFunc(t.Texts, func(x DataText) bool { return strings.EqualFold(x.Hex, hex) })) {
+				s.List = append(s.List, t)
+				n++
+			}
 		}
 	}
+	slices.SortFunc(s.List, func(x, y DataBurst) int { return cmp.Compare(y.ID, x.ID) })
+	s.List = s.List[:max(0, min(len(s.List), limit))]
 	return s, nil
 }
 

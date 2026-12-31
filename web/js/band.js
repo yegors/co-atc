@@ -12,7 +12,8 @@ export const segments = [
   [1.8, 30, 6, 'HF', 'air', 'HF: oceanic control, shortwave, amateur', 8.891], [30, 87.5, 3, '', 'other', '30 to 87.5 MHz', 50], [87.5, 108, 11, 'FM', 'cast', 'FM broadcast', 98.1],
   [108, 117.975, 9, 'VOR / ILS', 'nav', 'Navigation aids', 112.15], [117.975, 136.5, 24, 'AIRBAND', 'air', 'Aircraft voice', 125], [136.5, 137.1, 6, 'VDL2', 'data', 'Aircraft data link, VDL mode 2', 136.8],
   [137.1, 156, 5, '2 m', 'ham', 'Weather satellites, 2 m amateur', 146.52], [156, 163, 7, 'MARINE / WX', 'other', 'Marine VHF and weather radio', 162.4], [163, 225, 3, 'TV', 'cast', 'VHF television', 174], [225, 400, 9, 'MIL UHF', 'air', 'Military aircraft voice', 243],
-  [400, 960, 7, 'UHF', 'other', '70 cm amateur, handhelds, television, cellular', 446], [960, 1087, 4, 'DME', 'nav', 'DME, TACAN, UAT', 978], [1087, 1093, 7, 'ADS-B', 'data', 'Mode S and ADS-B on 1090 MHz', 1090], [1093, 1215, 2, '', 'nav', 'DME', 1100], [1215, 6000, 6, '1.2 – 6 GHz', 'other', 'GPS, Inmarsat, Wi-Fi and more', 1545],
+  [400, 960, 7, 'UHF', 'other', '70 cm amateur, handhelds, television, cellular', 446], [960, 1087, 4, 'DME', 'nav', 'DME, TACAN, UAT', 978], [1087, 1093, 7, 'ADS-B', 'data', 'Mode S and ADS-B on 1090 MHz', 1090], [1093, 1215, 2, '', 'nav', 'DME', 1100], [1215, 1525, 2, '', 'other', 'GPS L2, radar', 1300],
+  [1525, 1660, 7, 'SATELLITES', 'data', 'Inmarsat, GPS and Iridium', 1545.7], [1660, 6000, 4, '1.7 – 6 GHz', 'other', 'Cellular, Wi-Fi, radar', 2450],
 ];
 const total = segments.reduce((n, s) => n + s[2], 0);
 { let at = 0; for (const s of segments) { s.at = at / total; s.share = s[2] / total; at += s[2]; } }

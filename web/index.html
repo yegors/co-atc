@@ -142,10 +142,14 @@
             <div id="ab-tip" hidden></div>
           </section>
           <section id="datalink" class="stage" aria-label="Datalink">
-            <header class="bar"><div id="dl-kinds" role="group" aria-label="Kind of message"></div><span class="gap"></span><small id="dl-state" data-term="datalink"></small><input id="dl-find" type="search" placeholder="Flight, reg, label, text" aria-label="Find a message"><label class="check"><input id="dl-on" type="checkbox">Decode</label></header>
+            <header class="bar"><select id="dl-link" aria-label="Way of reception"><option value="">All links</option><option value="vhf">VHF</option><option value="sat">Satellite</option></select><div id="dl-kinds" role="group" aria-label="Kind of message"></div><span class="gap"></span><small id="dl-state" data-term="datalink"></small><input id="dl-find" type="search" placeholder="Flight, reg, label, text" aria-label="Find a message"><label class="check"><input id="dl-on" type="checkbox">Decode</label></header>
             <canvas id="dl-channels" role="img" aria-label="Transmissions on each channel" data-tip="VDL2 channels and transmissions received on each"></canvas>
             <div class="dl-cols" aria-hidden="true"><span>UTC</span><span>Flight</span><span>Reg</span><span></span><span>Lbl</span><span>Kind</span><span>Meaning</span><span>MHz</span><span>dB</span></div>
             <div id="dl-scroll"><p id="dl-none" class="none"></p><ul id="dl-list"></ul><button id="dl-more" type="button" hidden>Load older</button></div>
+          </section>
+          <section id="satellite" class="stage" aria-label="Satellites">
+            <header class="bar"><div id="sat-tabs" class="seg" role="group" aria-label="What to show"></div><button id="sat-tune" type="button" class="primary" hidden></button><span class="gap"></span><small id="sat-state"></small><input id="sat-find" type="search" placeholder="Find" aria-label="Find in this list"></header>
+            <div id="sat-body"><div id="sat-cols" aria-hidden="true"></div><div id="sat-scroll"><p id="sat-none" class="none"></p><ul id="sat-list"></ul></div></div>
           </section>
           <section id="adsb" class="stage" aria-label="ADS-B">
             <header class="bar"><div id="ms-tabs" class="seg" role="group" aria-label="Table"></div><select id="ms-group" aria-label="Format"></select><input id="ms-find" type="search" placeholder="ICAO, flight, reg or hex" aria-label="Filter by aircraft"><button id="ms-pause" type="button"></button><span id="ms-hold"></span></header>
@@ -165,6 +169,7 @@
             <h3>Transmissions</h3><p id="ch-none" class="note">None in memory.</p><ul id="ch-log"></ul>
           </section>
           <section id="in-text" data-for="datalink"></section>
+          <section id="in-sat" data-for="satellite"></section>
           <section id="in-adsb" data-for="adsb"><p class="note">Waiting for a message.</p></section>
         </div>
       </div>

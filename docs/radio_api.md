@@ -87,6 +87,7 @@ curl -X DELETE http://localhost:8000/api/radios/airspy/reservation -d '{"who":"w
 - On overload co-atc lowers the gain of any radio that is neither reserved nor receiving 1090 MHz (`health.gain_cut`, in percent).
 - `GET /api/radios` lists each radio's limits (`caps`), settings and health. `missing` above 0 means the USB bus is losing samples. `overruns` is the HackRF's own count, per second, of moments its buffer was full because USB was too slow; each costs 16 samples or more. `caps.alone_rate` is the highest rate that works while other devices share the USB bus.
 - `bias_tee`: true puts a direct voltage on the antenna connector, for an amplifier fed through its cable. **Ask the owner first**: it can harm equipment that shorts the line or cannot take it. It is off unless somebody turned it on, is remembered over a restart, and is off while the radio is off. A changed value under a reservation ends with it.
+- `DELETE /api/radios/{id}` forgets a radio with its settings, only while it is not plugged in (`connected` is false). It returns as a new one if it is plugged in again.
 - There is no transmit function.
 
 ## Receivers and audio
@@ -129,12 +130,24 @@ curl 'http://localhost:8000/api/messages?format=jsonl'         # last 10 minutes
 - `GET /api/transmissions?limit=&before=&q=`: who spoke when, on which channel, with `text` and linked `aircraft` if transcribed. `offset` is how far the carrier was off, in hertz: about constant for one transmitter, 0 if unknown. `shape` is the loudness every 0.1 s, base64 bytes.
 - `GET /api/transmissions/{id}/audio`: WAV, while `audio` is true (roughly the last 50 minutes of speech).
 
-## Aircraft texts (VDL mode 2)
+## Aircraft texts (VDL mode 2 and Inmarsat)
 
-- `GET /api/datalink?hex=&limit=&before=&q=`: `{enabled, channels, list}`, newest first, kept for 7 days. `before` takes an `id`, `q` searches the text. Each entry is one transmission: `freq`, `radio`, `snr`, `offset`, `length` (ms), `fixed` (repaired bytes), `symbols` (i, q pairs, 100 = 1.0, up to 300 symbols; not kept over a restart), and `texts` with `title`, `text`, `hex`, `reg`, `flight`, `down` (true: from aircraft to ground), `label`.
+- `link` in the request: `vhf` or `sat` for one way of reception, nothing for both. Entries that came through a satellite have `"link":"sat"`; they have no `length` and `fixed`, are always from ground to aircraft, and `from.id` is the number of the ground station.
+- `GET /api/datalink?hex=&limit=&before=&q=&link=`: `{enabled, channels, list}`, newest first, kept for 7 days. `before` takes an `id`, `q` searches the text. Each entry is one transmission: `freq`, `radio`, `snr`, `offset`, `length` (ms), `fixed` (repaired bytes), `symbols` (i, q pairs, 100 = 1.0, up to 300 symbols; not kept over a restart), and `texts` with `title`, `text`, `hex`, `reg`, `flight`, `down` (true: from aircraft to ground), `label`.
 - `meaning`: what an ACARS message says. `kind` (`atc`, `position`, `movement`, `weather`, `performance`, `maintenance`, `link`, `company`, `private`), `title`, `summary`, `system`, `facts` (`{name, value, guess}`; `guess` marks fields of unpublished formats, worked out by comparison), `lat`, `lon`, and `open`, the text after decompression.
 - Long messages come in blocks. Entries of one message share `group`; the newest has all of the text so far in `full`, and `missing` if a block was lost. `repeat` marks a retransmission.
 - Channels are only read while a radio covers 136.65 to 136.975 MHz. Radios locked to the airband do that when they can.
+
+## Satellites
+
+`GET /api/satellite`: what arrives between 1525 and 1627 MHz. co-atc reads whatever service lies in the window of a radio; it never moves one for this. Useful centres at 2.4 MS/s: 1545.7 MHz (aircraft data), 1537.8 (ships), 1626.27 (Iridium), 1575.42 (GPS). Lists stay after a radio left, so look at the times. All but `notices` start empty when co-atc starts.
+
+- `services`: `{kind, radio, since}`, what is being received now: `inmarsat`, `iridium`, `navigation`.
+- `carriers`: steady Inmarsat signals now: `freq`, `width`, `snr` (strongest 500 Hz over the noise, dB), `state` (`testing`, `reading`, `lost`, `unknown`), `kind` (`aero`, `ships`, empty if nobody could read it), `baud`, `good` and `bad` checksums, `station`, `texts`. `?symbols=<freq>` adds `symbols` of that one: i, q pairs, 80 = 1.0.
+- `aircraft`: those that ground stations talk to: `hex`, `reg`, `type`, `station`, `freq`, `what`, `first`, `last`, `count`, `texts`, `text_at`. Their texts are in `/api/datalink?link=sat`. The aircraft's own transmissions cannot be heard from the ground.
+- `notices`: safety broadcasts to ships, newest first, the last 300: `priority`, `service`, `area`, `text`, `whole` (false: parts are missing or still to come). Only whole ones survive a restart. Private messages are not read.
+- `iridium`: satellites of the last 30 minutes, from their ring alerts: `number`, `beam`, `snr`, `shift` (Hz), `pos` (where it said it was: `lat`, `lon`, `altitude` in km, and `az`, `el` seen from the antenna), `ground` (middle of the last beam), `track`. `alerts` and `bursts` count what was read and what was noticed.
+- `sky`: navigation satellites in the last look, `sky_at`: `prn`, `system` (`GPS`, `SBAS`), `cn0` (dB-Hz), `doppler` (Hz, with the radio's clock error). A look takes 80 ms of signal about every ten seconds.
 
 ## Live 1090 MHz messages
 

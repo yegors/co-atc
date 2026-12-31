@@ -59,6 +59,15 @@ func Read(f Frame) Message {
 	return m
 }
 
+// Text reads an ACARS message, from its mode character on. It looks the same
+// through a satellite.
+func Text(d []byte) (m Message) {
+	if len(d) >= 13 {
+		acars(&m, d)
+	}
+	return m
+}
+
 func acars(m *Message, d []byte) {
 	b := make([]byte, len(d))
 	for i, v := range d {

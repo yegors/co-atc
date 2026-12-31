@@ -23,23 +23,23 @@ func newSliceCheck(in, out int, pass float64) (*dsp.Slice, error) { return dsp.N
 // samples one way and 5-byte commands the other) was introduced by osmocom
 // rtl-sdr; this implementation is our own.
 func (m *Manager) serveRTLTCP(r *Radio) {
-	for m.ctx.Err() == nil {
+	for r.life.Err() == nil {
 		port := r.Status().TCPPort
 		if port == 0 {
-			sleep(m.ctx, time.Second)
+			sleep(r.life, time.Second)
 			continue
 		}
 		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 		if err != nil {
 			r.log.Error("rtl_tcp server", "port", port, "error", err)
-			sleep(m.ctx, 10*time.Second)
+			sleep(r.life, 10*time.Second)
 			continue
 		}
 		done := make(chan struct{})
 		go func() { // close the listener when the port changes or we stop
 			defer close(done)
-			for m.ctx.Err() == nil && r.Status().TCPPort == port {
-				sleep(m.ctx, time.Second)
+			for r.life.Err() == nil && r.Status().TCPPort == port {
+				sleep(r.life, time.Second)
 			}
 			ln.Close()
 		}()

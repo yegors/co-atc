@@ -20,6 +20,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 | `internal/dsp` | FFT, channelizer, demodulators, squelch |
 | `internal/radio` | device manager, receivers, spectrum, raw IQ, recordings, sample clock, rtl_tcp; placing radios locked to the airband (`arrange`, `ears`), adding up antennas |
 | `internal/vdl2`, `internal/rds`, `internal/beacon` | aircraft texts; FM station text; VOR and ILS |
+| `internal/satcom` | L-band: Inmarsat aircraft data and ship broadcasts, Iridium ring alerts, GPS strength, finding carriers |
 | `internal/acars` | what ACARS texts mean: CPDLC, FMC, ACMS, faults, MIAM, airline formats |
 | `internal/modes`, `internal/adsb` | 1090 MHz demodulator and message decoding; connecting it to a radio; Beast output; 24 h message log |
 | `internal/traffic` | live picture of aircraft, position checks, track thinning, winds |
@@ -31,7 +32,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 | `internal/weather`, `internal/cloud` | internet sources, all optional |
 | `internal/core` | connects everything; settings; assistant tools |
 | `internal/server` | HTTP and WebSocket API |
-| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` page: one selected radio, `band` frequency bar, `receiver` (+ `waterfall`) always visible, and below it the views `airband`, `datalink`, `adsb`; right column with the radios and the desk: signal (`receiver`, `meaning`) and `sound`; `split` draggable borders, `speakers` colours, `tip` explanations of terms, `live` shared state, `geo` calculations |
+| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` page: one selected radio, `band` frequency bar, `receiver` (+ `waterfall`) always visible, and below it the views `airband`, `datalink`, `adsb`, `satellite`; right column with the radios and the desk: signal (`receiver`, `meaning`) and `sound`; `split` draggable borders, `speakers` colours, `tip` explanations of terms, `live` shared state, `geo` calculations |
 
 ## Rules
 
@@ -49,4 +50,5 @@ The web files are built into the binary, so UI changes need a build too. There i
 - Do not spend the user's OpenAI credit for testing: use a stand-in server, as the tests do.
 - API changes go into docs/radio_api.md, visible ones into CHANGELOG.md.
 - Never show as received what is not. Everything under Signal is measured on the selected radio, now; a database only names frequencies. Old values disappear when the data stops, and a decoder that is not sure says so. `internal/radio/ghost.go` keeps mixing products from looking like transmissions.
-- This repository is public. Never commit where an antenna stands: no coordinates, no distance or bearing from an airport or beacon, not in tests, comments, commit messages or pictures. Take screenshots (`docs/images`) with the station position set to the airport, without a VOR radial or the Setup page, then restore it.
+- Satellites: read only what is meant for everyone, or aircraft data as with VDL2. Not private ship messages, pagers, telephone calls or what identifies subscribers.
+- This repository is public. Never commit where an antenna stands: no coordinates, no distance or bearing from an airport or beacon, not in tests, comments, commit messages or pictures. Take screenshots (`docs/images`) with the station position set to the airport, without a VOR radial, the Iridium sky plot or the Setup page, then restore it.

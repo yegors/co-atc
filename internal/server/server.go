@@ -54,6 +54,9 @@ func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
 		reply(w, rad.Status(), nil)
 	})
 	mux.HandleFunc("PATCH /api/radios/{id}", s.tune)
+	mux.HandleFunc("DELETE /api/radios/{id}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, struct{}{}, s.app.RemoveRadio(r.PathValue("id")))
+	})
 	mux.HandleFunc("POST /api/radios/{id}/reservation", s.reserve)
 	mux.HandleFunc("DELETE /api/radios/{id}/reservation", func(w http.ResponseWriter, r *http.Request) {
 		who := r.URL.Query().Get("who")

@@ -13,6 +13,8 @@ A complete rewrite. co-atc now runs the radios itself and needs no other program
 - All airband channels at once, with a timeline, transmitters told apart, automatic placing of radios, and several antennas added up in phase.
 - New interface: radar scope with arrival sequence, instruments, conflict warnings, replay, charts and weather layers; receiver with spectrum and waterfall; views for airband, data link and ADS-B. Works on phones.
 - Winds aloft measured by aircraft.
+- Satellites, with an L-band antenna: messages from ground stations to aircraft through Inmarsat, safety broadcasts to ships, Iridium satellites passing over, and how well GPS arrives. Signals nobody can read are listed as such.
+- Radios that are gone can be removed from the list.
 - LAN API: raw IQ with start times and known gaps, recordings, audio, spectrum, events, 24 hours of raw messages, rtl_tcp and Beast.
 - Settings in the browser, applied at once.
 - Antenna power (bias tee) for each radio, for an amplifier fed through its cable. Off by default.

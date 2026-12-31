@@ -77,7 +77,10 @@ type Radio struct {
 	health              Health
 	restart             context.CancelFunc // ends the current stream so settings apply
 	hold                Reservation
-	saved               *Config // what to return to when the reservation ends
+	saved               *Config         // what to return to when the reservation ends
+	connected           bool            // seen on USB when last looked
+	life                context.Context // ends when the radio is removed
+	end                 context.CancelFunc
 
 	list   []*bandTap // scratch of serve
 	taps   sync.Mutex // guards consumers; held while a block is processed
@@ -683,6 +686,7 @@ func (e *ReservedError) Error() string {
 type Status struct {
 	sdr.Info
 	Config
+	Connected   bool         `json:"connected"`
 	Caps        sdr.Caps     `json:"caps"`
 	Health      Health       `json:"health"`
 	Reservation *Reservation `json:"reservation,omitempty"`
@@ -693,7 +697,7 @@ type Status struct {
 func (r *Radio) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := Status{Info: r.info, Config: r.cfg, Caps: r.caps, Health: r.health}
+	s := Status{Info: r.info, Config: r.cfg, Connected: r.connected || r.health.State == "running", Caps: r.caps, Health: r.health}
 	s.Gains, s.GainsNow = maps.Clone(r.cfg.Gains), map[string]int{}
 	for name, v := range r.cfg.Gains {
 		s.GainsNow[name] = r.trimmed(name, v)

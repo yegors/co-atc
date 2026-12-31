@@ -4,6 +4,10 @@
 import { el } from './util.js';
 
 const terms = {
+  satsnr: ['Strength', 'The strongest 500 Hz of the signal above the noise beside it. Slow signals can be read from about 6 dB, fast ones from about 5 dB.'],
+  satstation: ['Ground station', 'Its number, as it sends it. co-atc does not know the names.'],
+  satshift: ['Frequency shift', 'How far it is from its nominal frequency. The motion of the satellite moves it, and so does the error of the radio’s own clock.'],
+  cn0: ['C/N0', 'Carrier to noise density, the usual measure for navigation signals. 45 and more is strong, 35 normal low in the sky, under 30 hard to use.'],
   lock: ['What a radio does', 'Airband: co-atc sets the centre frequency, so that all airband radios together cover the most channels. ADS-B: tuned to 1090 MHz for aircraft positions. Free: the radio stays wherever you tune it.'],
   snr: ['SNR', 'Carrier above the noise in the channel filter, measured by the same code that opens the squelch. The cyan mark is where it opens. 6 dB is barely readable, 10 dB readable with effort, 20 dB and more is clean.'],
   ghost: ['Copies', 'Strong medium wave stations mix with airband signals in the first amplifier. Every strong carrier then has weaker copies up to about 2 MHz away, on other channels. co-atc recognizes them because they come in equal pairs, and keeps them silent. A high-pass filter ahead of the amplifier prevents them.'],
