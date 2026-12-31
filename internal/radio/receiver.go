@@ -32,6 +32,7 @@ type Audio struct {
 	Receiver int
 	Open     bool
 	PCM      []int16
+	Marks    []dsp.Mark // the carrier during each millisecond (AM)
 }
 
 // Speech returns the sound at dsp.AudioRate whatever the mode.
@@ -143,6 +144,7 @@ type Receiver struct {
 	detach func()
 
 	pcm      []float32
+	marks    []dsp.Mark
 	age      int // milliseconds since it was attached
 	anyOpen  bool
 	wasOpen  bool
@@ -350,6 +352,10 @@ func (rx *Receiver) samples(z []complex64, at time.Time) {
 	var open bool
 	had := len(rx.pcm)
 	rx.pcm, open = rx.voice.Process(z, at.Sub(epoch).Seconds(), rx.pcm)
+	am, _ := rx.voice.(*dsp.AMVoice)
+	if am != nil && len(rx.pcm) > had {
+		rx.marks = append(rx.marks, am.Marks...)
+	}
 	if rx.age < settling { // the noise level is not known yet
 		rx.age++
 		open = false
@@ -367,6 +373,9 @@ func (rx *Receiver) samples(z []complex64, at time.Time) {
 		for i, v := range rx.pcm[:frame] {
 			a.PCM[i] = int16(math.Round(float64(v) * 32000))
 		}
+		if am != nil && len(rx.marks) >= 20 {
+			a.Marks = slices.Clone(rx.marks[:20])
+		}
 		for ch := range rx.subs {
 			select {
 			case ch <- a:
@@ -382,6 +391,7 @@ func (rx *Receiver) samples(z []complex64, at time.Time) {
 		rx.loud = max(rx.loud, math.Sqrt(e/float64(frame)))
 	}
 	rx.pcm = append(rx.pcm[:0], rx.pcm[frame:]...)
+	rx.marks = append(rx.marks[:0], rx.marks[min(20, len(rx.marks)):]...)
 	if rx.anyOpen {
 		rx.lastOpen = time.Now()
 	}

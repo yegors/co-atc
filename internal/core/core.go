@@ -124,7 +124,25 @@ func (a *App) connect() {
 		defer a.mu.Unlock()
 		return a.settings.Speech.Enabled && a.speechError == ""
 	}
-	a.Comms.Aircraft = func(text string) []string { return atc.Mentioned(text, a.Traffic.All()) }
+	a.Comms.Words = func(text string) (w comms.Words) {
+		if text == "" {
+			return
+		}
+		for _, n := range atc.Named(text, a.Traffic.All()) {
+			w.Named = append(w.Named, comms.Mention{Hex: n.Hex, Callsign: n.Callsign, First: n.First, Last: n.Last, Number: n.Number})
+		}
+		w.Calls, w.Order = atc.CallsStation(text), atc.GivesOrder(text)
+		w.Other = len(w.Named) == 0 && atc.CallsSomebody(text)
+		return
+	}
+	a.Comms.Shift = a.doppler
+	a.Comms.Before = func() []history.Transmission {
+		list, err := a.History.Transmissions(0, 1500, "")
+		if err != nil {
+			a.log.Warn("last transmissions", "error", err)
+		}
+		return list
+	}
 	a.Comms.Transcribe = a.transcribe
 }
 
@@ -378,6 +396,35 @@ func (a *App) transcribe(ctx context.Context, t history.Transmission, wav []byte
 		a.mu.Unlock()
 	}
 	return text, err
+}
+
+// doppler tells by how many hertz the motion of an aircraft moves its carrier,
+// as it arrives here.
+func (a *App) doppler(hex string, freq uint64) (float64, bool) {
+	addr, _ := traffic.ParseHex(hex)
+	ac, ok := a.Traffic.Look(addr)
+	if !ok || ac.Distance == nil || ac.Bearing == nil || time.Since(ac.PosAt) > 20*time.Second {
+		return 0, false
+	}
+	if ac.OnGround != nil && *ac.OnGround && ac.GS != nil && *ac.GS < 40 {
+		return 0, true
+	}
+	if ac.GS == nil || ac.Track == nil {
+		return 0, false
+	}
+	up := 0.0 // height in nautical miles
+	if ac.Alt != nil {
+		up = float64(*ac.Alt) / 6076
+	}
+	slant := math.Hypot(*ac.Distance, up)
+	if slant < .5 {
+		return 0, false
+	}
+	away := *ac.GS * math.Cos((*ac.Track-*ac.Bearing)*math.Pi/180) * *ac.Distance / slant
+	if ac.VRate != nil {
+		away += float64(*ac.VRate) * 60 / 6076 * up / slant
+	}
+	return -away * 1852 / 3600 / 299792458 * float64(freq), true
 }
 
 // vocabulary gives the names likely to be heard now. Flight numbers are left

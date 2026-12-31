@@ -20,6 +20,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/yegors/co-atc/internal/comms"
 	"github.com/yegors/co-atc/internal/core"
 	"github.com/yegors/co-atc/internal/dsp"
 	"github.com/yegors/co-atc/internal/radio"
@@ -518,12 +519,33 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// voice is an open channel and who speaks on it.
+type voice struct {
+	radio.Voice
+	*comms.Speaking
+}
+
+func (s *Server) speaking() []voice {
+	out := []voice{}
+	for _, v := range s.radios.Voices() {
+		who, followed := s.app.Comms.Speaking(v.ID)
+		if followed && who == nil {
+			continue // the button was released; the squelch needs a moment longer
+		}
+		if who != nil && who.Offset != 0 {
+			v.Offset = who.Offset // of this speaker, not an average with the one before
+		}
+		out = append(out, voice{v, who})
+	}
+	return out
+}
+
 func (s *Server) publishStatus() {
 	go func() { // who is speaking, ten times a second
 		some := false
 		for {
 			if s.hub.watched() {
-				v := s.radios.Voices()
+				v := s.speaking()
 				if len(v) > 0 || some {
 					s.hub.publish("voices", v)
 				}

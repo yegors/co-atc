@@ -4,7 +4,8 @@ import { $, el, icon, sync, text, api, mhz, ago, store } from './util.js';
 import { state, on, realNow, seconds } from './live.js';
 import { audio } from './audio.js';
 import { said } from './deck.js';
-import { speaker, match } from './speakers.js';
+import { speaker } from './speakers.js';
+import * as chat from './chat.js';
 import { readability } from './tip.js';
 import { fit } from './waterfall.js';
 import { badge, edit, tuneTo, title, saved } from './radios.js';
@@ -21,7 +22,10 @@ function levels(list) {
   const t = realNow(), here = performance.now();
   for (const v of list) {
     let s = live.get(v.id);
-    if (!s || s.end) live.set(v.id, s = { since: t, shape: [], snr: 0 });
+    const since = v.since ? seconds(v.since) : 0;
+    // A new turn begins, though the channel was never quiet.
+    if (!s || s.end || since && s.turn && Math.abs(since - s.turn) > .05) live.set(v.id, s = { since: since || t, turn: since, shape: [], snr: 0 });
+    s.who = v;
     s.shape.push(v.loud); s.at = t; s.seen = here; s.offset = v.offset;
     s.snr = Math.max(v.snr, s.snr - .15); // follows rises at once and falls slowly
     if (v.snr >= s.snr - 3 || !s.antennas?.length) s.antennas = v.antennas || [];
@@ -110,7 +114,7 @@ function timeline() {
     if (it) spots.push([Math.min(a, (a + b) / 2 - 6), mid - ROW / 2, Math.max(b, (a + b) / 2 + 6), mid + ROW / 2, it]);
   };
   for (const t of said.values()) if (index.has(t.receiver) && seconds(t.at) + t.seconds > now - span) blob(t.receiver, seconds(t.at), t.seconds, shapeOf(t), speaker(t).color, t);
-  for (const [id, s] of live) if (index.has(id)) blob(id, s.since, (s.end || now) - s.since, s.shape, match(rows[index.get(id)].freq, s.offset)?.color || '#4fe08a', null);
+  for (const [id, s] of live) if (index.has(id)) blob(id, s.since, (s.end || now) - s.since, s.shape, s.who?.role || s.who?.tx ? speaker({ ...s.who, freq: rows[index.get(id)].freq }).color : '#4fe08a', null);
   g.restore();
   g.fillStyle = '#4fe08a55'; g.fillRect(w - NOW, 0, 1, h);
   // the scale stays put while the rows scroll
@@ -125,7 +129,7 @@ function tip(e, t) {
   box.hidden = !t;
   if (!t) return;
   const v = speaker(t), key = t.id + (t.text || '');
-  if (box.key !== key) { box.key = key; box.style.setProperty('--c', v.color); box.replaceChildren(el('b', {}, `${new Date(t.at).toISOString().slice(11, 19)}Z  ${t.seconds.toFixed(1)} s`), el('span', {}, `${v.name}, ${Math.round(t.signal)} dB${t.offset ? `, ${t.offset > 0 ? '+' : '−'}${Math.abs(t.offset)} Hz` : ''}`), ...(t.text ? [el('p', {}, t.text)] : []), el('small', {}, t.audio ? 'Click to play' : 'Audio no longer in memory')); }
+  if (box.key !== key) { box.key = key; box.style.setProperty('--c', v.color); box.replaceChildren(el('b', {}, `${new Date(t.at).toISOString().slice(11, 19)}Z  ${t.seconds.toFixed(1)} s`), el('span', {}, `${v.name}${t.to_name ? ' → ' + t.to_name : ''}, ${Math.round(t.signal)} dB${t.offset ? `, ${t.offset > 0 ? '+' : '−'}${Math.abs(t.offset)} Hz` : ''}`), ...(t.text ? [el('p', {}, t.text)] : []), el('small', {}, t.audio ? 'Click to play' : 'Audio no longer in memory')); }
   const b = $('airband').getBoundingClientRect();
   box.style.left = `${Math.max(8, Math.min(b.width - box.offsetWidth - 8, e.clientX - b.left - box.offsetWidth / 2))}px`;
   const y = e.clientY - b.top; box.style.top = `${y > box.offsetHeight + 24 ? y - box.offsetHeight - 16 : y + 20}px`;
@@ -140,23 +144,20 @@ function drawPanel() {
   $('in-channel').classList.toggle('none', !r);
   if (!r) return;
   text($('ch-name'), `${mhz(r.freq)} ${r.name}`); $('ch-radio').hidden = !!r.source;
+  if ($('ch-log').of !== r.id) { $('ch-log').of = r.id; $('ch-log').replaceChildren(); }
   $('ch-solo').setAttribute('aria-pressed', audio.solo === r.id); $('ch-solo').disabled = !audio.listening.has(r.id);
   if (!$('ch-volume').matches(':active')) $('ch-volume').value = audio.levels[r.id] ?? 1;
   text($('ch-gain'), `${Math.round((audio.levels[r.id] ?? 1) * 100)}%`);
-  const rows = [...said.values()].filter(t => t.receiver === r.id).sort((a, b) => b.id - a.id).slice(0, 40);
-  sync($('ch-log'), rows, t => t.id, t => { const n = el('li', {}, el('button', { type: 'button', class: 'tool', ariaLabel: 'Play', onclick: () => audio.replay(t.id) }), el('time', {}, new Date(t.at).toISOString().slice(11, 19)), el('i'), el('span'), el('small', {}, `${t.seconds.toFixed(1)} s`), el('small', {}, `${Math.round(t.signal)} dB`), el('p')); return n; }, (n, t) => {
-    const v = speaker(t), on = audio.clip === t.id, key = `${on}${t.audio}${t.text}${v.color}${v.name}`;
-    if (n.key === key) return;
-    n.key = key; n.children[0].replaceChildren(icon(on ? 'stop' : 'play')); n.children[0].disabled = !t.audio; n.children[2].style.background = v.color; text(n.children[3], v.name); text(n.children[6], t.text || ''); n.children[6].hidden = !t.text;
-  });
-  $('ch-none').hidden = rows.length > 0;
+  const mine = t => (t.receiver ?? t.id) === r.id, rows = chat.log(mine, 60), now = chat.nowOn(t => t.id === r.id);
+  $('ch-none').hidden = rows.length + now.length > 0;
+  chat.draw($('ch-log'), rows, { live: now });
 }
 function panelLevel() {
   const r = current(); if (!r) return;
-  const s = onAir(r.id), t = lastHeard(r), v = s && match(r.freq, s.offset);
+  const s = onAir(r.id), t = lastHeard(r), v = s?.who?.role || s?.who?.tx ? speaker({ ...s.who, freq: r.freq }) : null;
   $('in-channel').classList.toggle('open', !!s);
   text($('ch-state'), !r.source ? 'No radio covers this channel' : r.ghost && !s ? `Not a transmission: a copy of ${mhz(r.ghost)} MHz` : s ? `RX ${(realNow() - s.since).toFixed(1)} s` : t ? `Idle, last heard ${ago(realNow() - t)} ago` : 'Idle');
-  text($('ch-tx'), s ? v?.name || 'Not heard before' : ''); $('ch-tx').style.setProperty('--c', v?.color || '#8c999b');
+  text($('ch-tx'), s ? v?.name && s.who.how && !chat.sure(s.who.how) ? `${v.name}, probably` : v?.name || 'Not heard before' : ''); $('ch-tx').style.setProperty('--c', v?.color || '#8c999b');
   $('ch-meter').style.setProperty('--v', s ? Math.min(1, s.snr / 40) : 0);
   text($('ch-snr'), s ? `${s.snr.toFixed(0)} dB` : '–'); text($('ch-read'), s ? `${readability(s.snr)}/5` : '–'); text($('ch-off'), s ? `${s.offset > 0 ? '+' : '−'}${Math.abs(Math.round(s.offset))} Hz` : '–'); text($('ch-noise'), r.source ? `${r.noise.toFixed(0)} dBFS` : '–');
   const parts = s?.antennas?.length ? s.antennas : r.antennas || [];
@@ -183,7 +184,8 @@ export function start() {
   $('ab-cols').append(el('span'), ...[['freq', 'MHz'], ['name', 'Channel'], ['group', 'Group'], ['', 'SNR'], ['', ''], ['last', 'Last']].map(([k, t]) => k ? el('button', { type: 'button', 'data-k': k, title: `Sort by ${t}`, onclick: () => { order = k; store('ab-order', k); drawRows(); } }, t) : el('span', t ? { 'data-term': 'snr' } : {}, t)));
   // The list follows the dial.
   on('tuned', hz => { const r = saved().find(x => Math.abs(x.freq - hz) < 1000); if (r && r.id !== chosen) { chosen = r.id; drawRows(); drawPanel(); } });
-  on('voices', levels);
+  on('voices', list => { levels(list); if (active && list.some(v => v.id === chosen)) drawPanel(); });
+  on('talking', drawPanel);
   on('transmission', t => { const s = live.get(t.receiver); if (s?.end) live.delete(t.receiver); });
   on('receivers receiver listening clip transmission', () => { drawRows(); drawPanel(); });
   setInterval(() => { prune(); drawRows(); }, 250);

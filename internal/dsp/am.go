@@ -38,6 +38,7 @@ type Soft struct {
 	Carrier float32        // amplitude
 	Power   float32        // expected noise power in Voice
 	CN0     float32        // carrier over noise density, dB-Hz, at this moment
+	Hz      float32        // carrier's distance from the channel
 }
 
 // Detector demodulates one channel from one antenna.
@@ -61,6 +62,7 @@ type Detector struct {
 	ref    [3]complex128 // carrier at the centres of three successive milliseconds
 	taps   [2*refHalf + 1]float64
 	late   []float32 // CN0 waiting for the signal it belongs to
+	lateHz []float32
 	amp    float64
 	long   float64 // the same over a tenth of a second
 	power  float64 // of everything in the filter
@@ -70,7 +72,7 @@ func NewDetector(width float64) *Detector {
 	f, _ := NewFFT(seekSize)
 	d := &Detector{sel: NewFIR(Lowpass(selTaps, math.Min(width/2/AudioRate, 0.46))), fft: f, osc: 1,
 		in: make([]complex64, seekSize), x: make([]complex64, seekSize), pow: make([]float64, seekSize),
-		hist: make([]complex64, (refHalf+2)*msLen), late: make([]float32, (DetectorDelay-seekSize/2)/msLen)}
+		hist: make([]complex64, (refHalf+2)*msLen), late: make([]float32, (DetectorDelay-seekSize/2)/msLen), lateHz: make([]float32, (DetectorDelay-seekSize/2)/msLen)}
 	sq := 0.0
 	for i := range seekSize {
 		w := .5 - .5*math.Cos(2*math.Pi*(float64(i)+.5)/seekSize)
@@ -144,6 +146,8 @@ func (d *Detector) Process(z []complex64, out *Soft) {
 	}
 	copy(d.late, d.late[1:])
 	d.late[len(d.late)-1] = float32(d.cn0)
+	copy(d.lateHz, d.lateHz[1:])
+	d.lateHz[len(d.lateHz)-1] = float32(d.offset)
 
 	// The signal in the middle of what seek has looked at.
 	d.mixed = spin(d.in[seekSize/2-msLen:seekSize/2], &d.osc, turn(-d.offset/AudioRate), d.mixed[:0])
@@ -200,7 +204,7 @@ func (d *Detector) Process(z []complex64, out *Soft) {
 		}
 	}
 	out.Carrier = float32(max(d.amp, 1e-9))
-	out.CN0 = d.late[0]
+	out.CN0, out.Hz = d.late[0], d.lateHz[0]
 	if mean < .45*d.long {
 		out.CN0 = 0
 	}
@@ -227,12 +231,14 @@ type Feed struct {
 	pos   float64 // next to read
 	fine  float64 // correction found by comparing the speech, samples
 	corr  [2*feedLags + 1]float64
+	bias  float64 // hertz the first antenna's radio shows more than this one
+	known int     // milliseconds bias was measured for
 	// for display
 	CN0   float64
 	Share float64
 }
 
-type feedSample struct{ v, q, a, p, c float32 }
+type feedSample struct{ v, q, a, p, c, h float32 }
 
 const (
 	feedLen  = 4096
@@ -250,7 +256,7 @@ func (f *Feed) Write(s *Soft, sec float64) {
 		f.first += (first - f.first) * .02
 	}
 	for i := range s.Voice {
-		f.buf[f.n%feedLen] = feedSample{s.Voice[i], s.Noise[i], s.Carrier, s.Power, s.CN0}
+		f.buf[f.n%feedLen] = feedSample{s.Voice[i], s.Noise[i], s.Carrier, s.Power, s.CN0, s.Hz}
 		f.n++
 	}
 	f.CN0 = float64(s.CN0)
@@ -273,7 +279,7 @@ func (f *Feed) read(sec float64, out *Soft) bool {
 		out.Noise[i] = w0*a.q + w1*b.q + w2*c.q + w3*d.q
 	}
 	m := &f.buf[(int64(lo)+msLen/2)%feedLen]
-	out.Carrier, out.Power, out.CN0 = m.a, m.p, m.c
+	out.Carrier, out.Power, out.CN0, out.Hz = m.a, m.p, m.c, m.h
 	return true
 }
 

@@ -44,12 +44,21 @@ type Transmission struct {
 	Group    string    `json:"group"`
 	Freq     uint64    `json:"freq"`
 	Signal   float64   `json:"signal"`          // dB above noise
-	Offset   int       `json:"offset"`          // hertz the carrier was off the channel (AM)
+	Offset   float64   `json:"offset"`          // hertz the carrier was off the channel (AM)
 	Shape    []byte    `json:"shape,omitempty"` // loudness of every tenth of a second, 0-255
 	Text     string    `json:"text,omitempty"`
-	State    string    `json:"state,omitempty"` // pending, failed; empty when settled
-	Aircraft []string  `json:"aircraft,omitempty"`
-	Audio    bool      `json:"audio"` // still in memory for replay
+	State    string    `json:"state,omitempty"`    // pending, failed; empty when settled
+	Aircraft []string  `json:"aircraft,omitempty"` // named in the text
+	TX       int       `json:"tx,omitempty"`       // transmitters on a channel, told apart by their offset
+	Role     string    `json:"role,omitempty"`     // atc or aircraft, once it is known
+	From     string    `json:"from,omitempty"`     // the aircraft that spoke
+	FromName string    `json:"from_name,omitempty"`
+	To       string    `json:"to,omitempty"` // the aircraft that was spoken to
+	ToName   string    `json:"to_name,omitempty"`
+	How      string    `json:"how,omitempty"`   // said, number, carrier or order: how From or To is known
+	Radio    string    `json:"radio,omitempty"` // that received it
+	Same     int64     `json:"same,omitempty"`  // the transmission on another channel that brought the same words
+	Audio    bool      `json:"audio"`           // still in memory for replay
 }
 
 // Flight is one visit of an aircraft.

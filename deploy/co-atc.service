@@ -11,6 +11,9 @@ User=co-atc
 SupplementaryGroups=plugdev
 Restart=always
 RestartSec=3
+# Radios lose samples when another program takes the processor.
+Nice=-10
+CPUWeight=1000
 TimeoutStopSec=10
 
 [Install]

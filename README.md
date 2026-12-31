@@ -30,7 +30,7 @@ co-atc drives the radios itself, decodes aircraft positions, voice and data link
 
 Tracks coloured by altitude, data blocks, flight phases, runways in use, take-offs, landings and go-arounds, all worked out from what your antenna receives. Select an aircraft for instruments, vertical profile, nearby traffic and its radio calls. Conflict warnings, predicted paths and a ruler are built in.
 
-The **sequence** lists who is on final, how far behind the one ahead, and who comes next. The **log** beside it keeps every transmission, with replay and optional transcription; aircraft named in a call are linked to the map.
+The **sequence** lists who is on final, how far behind the one ahead, and who comes next. The **log** reads like a chat: every speaker's turn is an entry of its own, with replay and optional transcription, and says whether it was the controller or which aircraft. Whoever transmits right now is marked on the map.
 
 ![Satellite map with the arrival sequence on the right and the transcribed radio log of the arrivals channels](docs/images/sequence.webp)
 

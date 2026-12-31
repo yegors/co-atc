@@ -14,12 +14,23 @@ const (
 	deadTime = 12000
 )
 
+// Heard is how strong a carrier must be to carry words, dB-Hz. Weaker ones are
+// the remains of a fading signal.
+const Heard = autoOpen - hold
+
+// Mark tells of the carrier during one millisecond of sound.
+type Mark struct {
+	Hz  float32 // distance from the channel
+	CN0 float32 // dB-Hz; 0 without a carrier
+}
+
 // AMVoice turns what one or more antennas hear on an AM channel into speech.
 type AMVoice struct {
 	Squelch float64 // dB above the noise in the filter; 0 = always open; Auto
 	Steady  bool    // a broadcast that never pauses: its carrier is no fault, however faint the speech
 	Clean   *Cleaner
 	Deaf    bool      // the first antenna has only the copy of another signal here: leave it out
+	Marks   []Mark    // of the sound that Process returned last, one for each millisecond
 	Share   []float64 // part of each antenna in the sound, own one first
 	CN0     float64   // of the sum, dB-Hz; 0 without a carrier
 
@@ -43,11 +54,13 @@ type AMVoice struct {
 	dead  bool
 	clock int
 	flags bool
+	marks []Mark // of the sound still inside the cleaner
+	lost  int    // ms without a carrier
 }
 
 func NewAMVoice(width, squelch float64) *AMVoice {
 	w := AM.Width(width)
-	return &AMVoice{Squelch: squelch, Clean: NewCleaner(w), det: NewDetector(w), bw: 10 * math.Log10(w), width: w}
+	return &AMVoice{Squelch: squelch, Clean: NewCleaner(w), det: NewDetector(w), bw: 10 * math.Log10(w), width: w, marks: make([]Mark, (CleanSize-CleanHop)/msLen)}
 }
 
 func (v *AMVoice) SetNoise(perHz float64) { v.det.SetNoise(perHz) }
@@ -120,6 +133,7 @@ func (v *AMVoice) Process(z []complex64, sec float64, out []float32) ([]float32,
 	Combine(v.in, v.Share, &v.sum)
 	v.CN0 = float64(v.sum.CN0)
 	v.gate()
+	v.mark()
 
 	target := float32(0)
 	if v.open && (v.CN0 > 0 || v.Squelch == 0) {
@@ -133,6 +147,8 @@ func (v *AMVoice) Process(z []complex64, sec float64, out []float32) ([]float32,
 	if len(v.voice) < CleanHop {
 		return out, v.flags
 	}
+	v.Marks = append(v.Marks[:0], v.marks[:CleanHop/msLen]...)
+	v.marks = append(v.marks[:0], v.marks[CleanHop/msLen:]...)
 	if v.open || v.fade > .001 {
 		v.rest = CleanSize / CleanHop
 	}
@@ -158,18 +174,55 @@ func (v *AMVoice) Process(z []complex64, sec float64, out []float32) ([]float32,
 	return out, v.flags
 }
 
+// mark notes what the carrier is like now. When the first antenna does not
+// hear it, another one tells, corrected by what the clocks of the two radios
+// were found to differ.
+func (v *AMVoice) mark() {
+	m := Mark{Hz: v.in[0].Hz, CN0: float32(v.CN0)}
+	best := v.in[0].CN0
+	for i, f := range v.side {
+		o := &v.in[i+1]
+		if o.CN0 == 0 {
+			continue
+		}
+		if own := &v.in[0]; own.CN0 > 0 {
+			if d := float64(own.Hz - o.Hz); f.known == 0 || math.Abs(d-f.bias) < 20 {
+				f.known = min(f.known+1, 2000)
+				f.bias += (d - f.bias) / float64(f.known)
+			}
+		} else if o.CN0 > best && f.known > 100 {
+			best, m.Hz = o.CN0, o.Hz+float32(f.bias)
+		}
+	}
+	// Somebody else, perhaps, and not as loud as the one before.
+	if v.CN0 < Heard {
+		v.lost++
+	} else {
+		if v.lost > 40 {
+			v.Clean.Begin()
+		}
+		v.lost = 0
+	}
+	v.marks = append(v.marks, m)
+}
+
+// need is the carrier over noise density that opens the squelch.
+func (v *AMVoice) need() float64 {
+	if v.Squelch > 0 {
+		return v.Squelch + v.bw
+	}
+	return autoOpen
+}
+
 func (v *AMVoice) gate() {
 	if v.Deaf && v.CN0 == 0 { // no other antenna hears it either
 		v.open, v.dead, v.good, v.lone = false, false, 0, 0
 		return
 	}
-	need := autoOpen
-	switch {
-	case v.Squelch == 0:
+	need := v.need()
+	if v.Squelch == 0 {
 		v.open = true
 		return
-	case v.Squelch > 0:
-		need = v.Squelch + v.bw
 	}
 	if v.open {
 		need -= hold

@@ -5,7 +5,7 @@ import { state, on, realNow, seconds } from './live.js';
 import { audio } from './audio.js';
 import { said } from './deck.js';
 import { onAir, lastHeard } from './airband.js';
-import { match, speaker } from './speakers.js';
+import { speaker } from './speakers.js';
 import * as receiver from './receiver.js';
 import { stations } from './meaning.js';
 import { bandAt } from './waterfall.js';
@@ -18,7 +18,7 @@ const trace = [], STEP = 50, WIDE = 3; // one bar for each step of time
 function monitored() {
   const free = receiver.sounds().map(x => ({ ...x, name: stations.get(x.freq) || receiver.placeAt(x.freq)?.[1] || (x.mode === 'wfm' ? 'FM station' : bandAt(x.freq) || x.mode.toUpperCase()), free: true, live: !!x.source, note: x.source ? x.pinned ? 'held' : x.mode.toUpperCase() : 'no radio' }));
   return [...state.receivers.filter(r => !r.temp && audio.listening.has(r.id)).map(r => {
-    const s = onAir(r.id), who = s && match(r.freq, s.offset), t = lastHeard(r);
+    const s = onAir(r.id), who = s?.who?.role || s?.who?.tx ? speaker({ ...s.who, freq: r.freq }) : null, t = lastHeard(r);
     return { id: r.id, freq: r.freq, name: r.name, source: r.source, live: !!s, since: s?.since, color: who?.color, note: s ? who?.name || 'RX' : !r.source ? 'no radio' : t ? ago(realNow() - t) : '–' };
   }), ...free].sort((a, b) => a.freq - b.freq);
 }

@@ -43,7 +43,7 @@
     <section id="comms" class="pop" aria-label="Channels and log" hidden>
       <header><h2 id="comms-title"></h2><input id="log-search" type="search" placeholder="Search" aria-label="Search the log"><button id="comms-close" type="button" class="tool" aria-label="Close"></button></header>
       <ul id="comms-channels"></ul>
-      <ol id="log"></ol><p id="log-none" class="note"></p>
+      <ol id="log" class="chat"></ol><p id="log-none" class="note"></p>
     </section>
     <section id="ask" class="pop" aria-label="Advisory" hidden>
       <header><h2>Advisory</h2><button id="ask-close" type="button" class="tool" aria-label="Close"></button></header>
@@ -80,13 +80,13 @@
 
     <section id="flight" aria-label="Selected aircraft" hidden>
       <header><div id="flight-tools" role="toolbar" aria-label="Aircraft tools"></div>
-        <div class="id"><h2 id="fl-name"></h2><span id="fl-phase" class="badge"></span></div><p id="fl-kind"></p><p id="fl-state"></p></header>
+        <div class="id"><h2 id="fl-name"></h2><span id="fl-phase" class="badge"></span><span id="fl-tx" class="tx" hidden></span></div><p id="fl-kind"></p><p id="fl-state"></p></header>
       <div id="flight-tabs" class="tabs" role="tablist"><button type="button" role="tab" data-tab="flight">Flight</button><button type="button" role="tab" data-tab="track">Track</button><button type="button" role="tab" data-tab="near">Proximity</button><button type="button" role="tab" data-tab="comms">Radio</button></div>
       <div id="pane">
         <div id="tab-flight"><canvas id="pfd" role="img" aria-label="Speed, altitude and heading. The figures are listed below."></canvas><canvas id="profile" role="img" aria-label="Altitude and speed over time"></canvas><div id="facts"></div></div>
         <div id="tab-track" hidden><ol id="phase-history"></ol><table><thead><tr><th>Time</th><th>Altitude</th><th>GS</th><th>NM</th></tr></thead><tbody id="track-rows"></tbody></table><p class="row"><button id="track-save" type="button">Save as CSV</button></p></div>
         <div id="tab-near" hidden><label class="reach">Within <input id="reach" type="range" min="1" max="30"><output id="reach-text"></output></label><table><thead><tr><th>Aircraft</th><th>NM</th><th>Alt ±</th><th>Bearing</th><th>Closest</th></tr></thead><tbody id="near-rows"></tbody></table><p id="near-none" class="note">Nobody else this close.</p></div>
-        <div id="tab-comms" hidden><ul id="comms-rows"></ul><h3 id="text-head" data-term="datalink" hidden>Texts</h3><ul id="text-rows"></ul><p id="comms-none" class="note"></p></div>
+        <div id="tab-comms" hidden><ul id="comms-rows" class="chat"></ul><h3 id="text-head" data-term="datalink" hidden>Texts</h3><ul id="text-rows"></ul><p id="comms-none" class="note"></p></div>
       </div>
     </section>
   </aside>
@@ -164,9 +164,9 @@
             <p class="rx"><span id="ch-state"></span><span id="ch-tx" data-term="speaker"></span></p>
             <i id="ch-meter"></i>
             <dl class="nums"><div data-term="snr"><dt>SNR</dt><dd id="ch-snr"></dd></div><div data-term="snr"><dt>Readability</dt><dd id="ch-read"></dd></div><div data-term="speaker"><dt>Offset</dt><dd id="ch-off"></dd></div><div><dt>Noise</dt><dd id="ch-noise"></dd></div></dl>
+            <h3>Conversation</h3><p id="ch-none" class="note">None in memory.</p><ul id="ch-log" class="chat"></ul>
             <h3 data-term="antennas">Reception by radio</h3><ul id="ch-antennas"></ul>
             <div class="ctl"><span>Volume</span><input id="ch-volume" type="range" min="0" max="2" step=".05" title="Double-click for 100%" aria-label="Volume of this channel"><output id="ch-gain"></output><button id="ch-solo" type="button">Solo</button></div>
-            <h3>Transmissions</h3><p id="ch-none" class="note">None in memory.</p><ul id="ch-log"></ul>
           </section>
           <section id="in-text" data-for="datalink"></section>
           <section id="in-sat" data-for="satellite"></section>

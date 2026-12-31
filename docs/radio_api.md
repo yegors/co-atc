@@ -127,7 +127,11 @@ curl 'http://localhost:8000/api/messages?format=jsonl'         # last 10 minutes
 
 ## Transmissions
 
-- `GET /api/transmissions?limit=&before=&q=`: who spoke when, on which channel, with `text` and linked `aircraft` if transcribed. `offset` is how far the carrier was off, in hertz: about constant for one transmitter, 0 if unknown. `shape` is the loudness every 0.1 s, base64 bytes.
+- `GET /api/transmissions?limit=&before=&q=`: who spoke when, on which channel, with `text` and linked `aircraft` if transcribed. `offset` is how far the carrier was off, in hertz: about constant for one transmitter, 0 if unknown. `shape` is the loudness every 0.1 s, base64 bytes. Each entry is one speaker's turn, also when the answer follows at once:
+  - `tx`: number of the transmitter on that channel, told apart by its offset. `radio`: which radio received it.
+  - `role`: `atc` or `aircraft`, once it is known. `from`, `from_name`: the aircraft that spoke. `to`, `to_name`: the aircraft a controller spoke to (ICAO address and callsign).
+  - `how` the aircraft is known: `said` (named in this transmission), `number` (only the flight number was understood, and it fits one aircraft in range), `carrier` (same transmitter as when it gave its callsign), `order` (it was called just before, or is answered). Only the first is certain.
+  - `same`: `id` of the transmission on another channel that carried the same words, for channels that are linked.
 - `GET /api/transmissions/{id}/audio`: WAV, while `audio` is true (roughly the last 50 minutes of speech).
 
 ## Aircraft texts (VDL mode 2 and Inmarsat)
@@ -184,9 +188,9 @@ Kept for 7 days.
 |---|---|
 | `aircraft` | `{full, changed:[…], gone:[hex…]}`; new positions within 0.1 s. `full` replaces all |
 | `event`, `runways` | as they happen |
-| `transmission` | when it ends, and again when its text arrives (same `id`) |
+| `transmission` | when it ends, and again when its text arrives or more is known about who spoke (same `id`) |
 | `receiver` | a channel opens or closes |
-| `voices` | 10 times a second while anyone speaks: `id`, `loud`, `snr`, `offset`, `antennas` |
+| `voices` | 10 times a second while anyone speaks: `id`, `loud`, `snr`, `offset`, `antennas`, `since` (when this speaker began), and as far as known `tx`, `role`, `from`, `from_name`, `how` as above |
 | `datalink` | an aircraft text was received |
 | `receivers`, `radios` | 4 times a second, once a second |
 | `status`, `weather`, `area`, `settings` | on change; `status` every 2 s |

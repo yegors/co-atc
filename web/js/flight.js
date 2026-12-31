@@ -5,8 +5,7 @@ import { center, follow, detail, heightColor, measureFrom, map } from './scope.j
 import { derive, predict, closest, bearing, country, wake, wrap } from './geo.js';
 import { instruments, profile } from './instruments.js';
 import { magnetic } from './traffic.js';
-import { said } from './deck.js';
-import { audio } from './audio.js';
+import * as chat from './chat.js';
 import { lookAt } from './radios.js';
 
 let tab = 'flight', reach = store('reach') ?? 8;
@@ -121,10 +120,12 @@ function drawComms(a) {
   fetchTexts(a.hex);
   $('text-head').hidden = !texts.list.length;
   sync($('text-rows'), texts.list, t => t.key, t => el('li', {}, el('small', {}, `${clock(t.time)}  ${t.down ? 'downlink' : 'uplink'}  ${t.label || ''}`), el('b', {}, t.title), el('p', {}, t.meaning?.summary || t.text || ''), (t.full || t.text) && t.meaning?.summary ? el('details', {}, el('summary', {}, 'Raw'), el('pre', {}, t.full || t.text)) : null), () => {});
-  const list = [...said.values()].filter(t => t.aircraft?.includes(a.hex)).sort((x, y) => y.id - x.id);
-  $('comms-none').hidden = list.length > 0;
-  text($('comms-none'), state.settings?.speech.enabled ? 'Not mentioned on the radio yet.' : 'Transmissions can only be matched to aircraft when transcription is on, under Setup.');
-  sync($('comms-rows'), list, t => t.id, t => el('li', {}, el('button', { type: 'button', class: 'tool', disabled: !t.audio, 'aria-label': 'Play', onclick: () => audio.replay(t.id) }, icon('play')), el('div', {}, el('small', {}, `${clock(t.at)}  ${t.name} ${mhz(t.freq)}`), el('p', {}, t.text || ''))), () => {});
+  // What it said, what it was told, and where it was named.
+  const list = chat.log(t => t.from === a.hex || t.to === a.hex || t.aircraft?.includes(a.hex)), now = chat.talking.get(a.hex);
+  $('comms-none').hidden = list.length > 0 || !!now;
+  text($('comms-none'), state.settings?.speech.enabled ? 'Not heard on the radio yet.' : 'Transmissions can only be matched to aircraft when transcription is on, under Setup.');
+  if ($('comms-rows').of !== a.hex) { $('comms-rows').of = a.hex; $('comms-rows').replaceChildren(); }
+  chat.draw($('comms-rows'), list, { channel: true, live: now ? [now] : [] });
 }
 
 function draw() {
@@ -138,6 +139,9 @@ function draw() {
   text($('fl-phase'), p[0]); $('fl-phase').title = p[1];
   text($('fl-state'), alarm || `${p[1]}${a.runway ? ' runway ' + a.runway : ''}${a.phase_since ? ' for ' + ago(now() - seconds(a.phase_since)) : ''}`);
   $('flight').classList.toggle('alarm', !!alarm);
+  const tx = chat.talking.get(a.hex);
+  $('fl-tx').hidden = !tx;
+  if (tx) { text($('fl-tx'), `TX ${mhz(tx.freq)}${chat.sure(tx.how) ? '' : ' ?'}`); $('fl-tx').title = `Transmitting on ${tx.channel}. ${chat.basis[tx.how] || ''}`; }
   $('f-follow').setAttribute('aria-pressed', follow.on);
   for (const b of document.querySelectorAll('#flight-tabs button')) b.setAttribute('aria-selected', b.dataset.tab === tab);
   for (const k of ['flight', 'track', 'near', 'comms']) $(`tab-${k}`).hidden = k !== tab;
