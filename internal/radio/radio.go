@@ -47,19 +47,20 @@ type VFO struct {
 
 // Health describes how the radio is doing right now.
 type Health struct {
-	State       string    `json:"state"` // off, missing, starting, running, error
-	Error       string    `json:"error,omitempty"`
-	Since       time.Time `json:"since"`
-	ActualRate  float64   `json:"actual_rate"`
-	LostSamples uint64    `json:"lost_samples"`    // dropped inside this computer
-	Missing     float64   `json:"missing"`         // fraction the radio never delivered, last 10 s
-	Skipped     uint64    `json:"skipped_samples"` // never delivered by the radio, found by timing
-	Overruns    int       `json:"overruns"`        // per second, counted by the radio: USB fetched its samples too late
-	Restarts    int       `json:"restarts"`
-	Level       float64   `json:"level"`    // dBFS
-	Clipping    float64   `json:"clipping"` // fraction of samples at full scale
-	Load        float64   `json:"load"`     // fraction of one CPU core
-	GainCut     int       `json:"gain_cut"` // percent of the gain held back because signals were too strong
+	State       string      `json:"state"` // off, missing, starting, running, error
+	Error       string      `json:"error,omitempty"`
+	Since       time.Time   `json:"since"`
+	ActualRate  float64     `json:"actual_rate"`
+	LostSamples uint64      `json:"lost_samples"`    // dropped inside this computer
+	Missing     float64     `json:"missing"`         // fraction the radio never delivered, last 10 s
+	Skipped     uint64      `json:"skipped_samples"` // never delivered by the radio, found by timing
+	Overruns    int         `json:"overruns"`        // per second, counted by the radio: USB fetched its samples too late
+	Restarts    int         `json:"restarts"`
+	Level       float64     `json:"level"`                // dBFS
+	Clipping    float64     `json:"clipping"`             // fraction of samples at full scale
+	Load        float64     `json:"load"`                 // fraction of one CPU core
+	Broadcasts  []Broadcast `json:"broadcasts,omitempty"` // stations on medium wave that get into everything
+	GainCut     int         `json:"gain_cut"`             // percent of the gain held back because signals were too strong
 }
 
 // Radio owns one SDR.
@@ -91,6 +92,7 @@ type Radio struct {
 	rate   uint32
 	skew   float64 // how much further out signals appear than they are, from the clock error
 	mix    ghosts
+	leak   broadcasts
 	clock  clock
 	at     time.Time // when the first sample now being handed out was taken
 
@@ -113,16 +115,17 @@ type rawTap struct {
 
 // bandTap receives one narrow band, cut from the wide stream.
 type bandTap struct {
-	freq  float64
-	rate  int
-	pass  float64
-	fn    func(iq []complex64)
-	gap   func(lost, ago int, why string)
-	frame func(x []complex64, rate int, offset float64) // optional look at the full FFT
-	copy  func(v verdict)                               // ten times a second: is this a copy of something else
-	slice *dsp.Slice
-	seen  uint32 // input rate the slice was built for
-	on    bool   // inside the window
+	freq   float64
+	rate   int
+	pass   float64
+	fn     func(iq []complex64)
+	gap    func(lost, ago int, why string)
+	frame  func(x []complex64, rate int, offset float64) // optional look at the full FFT
+	copy   func(v verdict)                               // ten times a second: is this a copy of something else
+	speech bool                                          // free it from broadcast stations
+	slice  *dsp.Slice
+	seen   uint32 // input rate the slice was built for
+	on     bool   // inside the window
 }
 
 func newRadio(info sdr.Info, cfg Config, log *slog.Logger) *Radio {
@@ -237,6 +240,7 @@ func (r *Radio) stream(ctx context.Context) error {
 	}
 	r.taps.Lock()
 	r.center, r.rate, r.clock, r.skew, r.mix = cfg.Freq, cfg.Rate, clock{}, cfg.skew(), ghosts{}
+	r.leak = newBroadcasts()
 	r.gap(0, 0, "the radio was restarted")
 	r.taps.Unlock()
 
@@ -293,6 +297,7 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Tim
 	bank.Process(iq, func(x []complex64, seq int) {
 		r.viewer.add(x, r.center, r.rate, r.skew)
 		r.at, done = done, done.Add(hop)
+		r.leak.process(x, seq)
 		r.serve(x, seq)
 		if seq&3 == 0 {
 			r.judge(x)
@@ -339,6 +344,7 @@ func (r *Radio) judge(x []complex64) {
 		return
 	}
 	r.mix.find()
+	r.leak.look(&r.mix, int(r.rate))
 	for t := range r.bands {
 		if t.copy == nil || !t.on {
 			continue
@@ -373,7 +379,13 @@ func (r *Radio) band(t *bandTap, x []complex64, seq int) {
 	if t.frame != nil && seq&3 == 0 {
 		t.frame(x, int(r.rate), offset)
 	}
-	t.fn(t.slice.Take(x, seq))
+	z := t.slice.Take(x, seq)
+	if t.speech && r.leak.active && len(z) == leakLen {
+		for i, g := range r.leak.gain {
+			z[i] *= complex(g, 0)
+		}
+	}
+	t.fn(z)
 }
 
 // gap tells every consumer about missing samples. The caller holds r.taps.
@@ -416,6 +428,7 @@ func (r *Radio) publishStats(el time.Duration) {
 		h.Clipping = float64(s.clipped) / float64(s.measured)
 	}
 	h.Load = s.busy.Seconds() / el.Seconds()
+	h.Broadcasts = r.leak.list(r.skew)
 	dev := r.dev
 	r.mu.Unlock()
 	if d, ok := dev.(sdr.Overruns); ok {

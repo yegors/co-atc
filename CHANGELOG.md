@@ -13,6 +13,8 @@ A complete rewrite. co-atc now runs the radios itself and needs no other program
 - All airband channels at once, with a timeline, transmitters told apart, automatic placing of radios, and several antennas added up in phase.
 - New interface: radar scope with arrival sequence, instruments, conflict warnings, replay, charts and weather layers; receiver with spectrum and waterfall; views for airband, data link and ADS-B. Works on phones.
 - Radio conversations as a chat: the answer of a crew is separated from the call of the controller by the carrier, even without a pause, and transcribed on its own. The log says who spoke, and how that is known.
+- The programme of a strong medium wave station that overloads the amplifier no longer sounds under every voice on the airband: co-atc finds the station and takes it out.
+- A replay is heard alone: monitored channels are silent until it ends.
 - Aircraft that are transmitting are marked on the map, in the list and in their details, while they speak.
 - Winds aloft measured by aircraft.
 - Satellites, with an L-band antenna: messages from ground stations to aircraft through Inmarsat, safety broadcasts to ships, Iridium satellites passing over, and how well GPS arrives. Signals nobody can read are listed as such.

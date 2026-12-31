@@ -269,6 +269,7 @@ func (rx *Receiver) attach(r *Radio) {
 		},
 	}
 	if cfg.Mode == dsp.AM {
+		tap.speech = true
 		tap.copy = func(of verdict) {
 			rx.mu.Lock()
 			if v, ok := rx.voice.(*dsp.AMVoice); ok {
@@ -313,7 +314,7 @@ func (rx *Receiver) support(radios []*Radio) {
 			continue
 		}
 		h := &helper{radio: r, det: dsp.NewDetector(width), freq: freq}
-		h.remove = r.addBand(&bandTap{freq: freq, rate: dsp.AudioRate, pass: min(width*1.7, dsp.AudioRate*.9),
+		h.remove = r.addBand(&bandTap{freq: freq, rate: dsp.AudioRate, pass: min(width*1.7, dsp.AudioRate*.9), speech: true,
 			fn: func(z []complex64) {
 				h.det.Process(z, &h.soft)
 				if h.copy.of != 0 {

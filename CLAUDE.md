@@ -25,6 +25,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 | `internal/modes`, `internal/adsb` | 1090 MHz demodulator and message decoding; connecting it to a radio; Beast output; 24 h message log |
 | `internal/traffic` | live picture of aircraft, position checks, track thinning, winds |
 | `internal/atc` | phases, runways, events, finding callsigns in speech |
+| `internal/radio/broadcast.go` | takes medium wave programmes out of voice channels |
 | `internal/comms` | transmission log, replay, transcription; `turns.go` cuts a channel into speakers by the carrier, `talk.go` works out who they are |
 | `internal/assistant` | bridge to the OpenAI Realtime API |
 | `internal/history`, `internal/store` | batched history; settings |
