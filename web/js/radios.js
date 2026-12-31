@@ -166,6 +166,9 @@ export async function which(heading, hz) {
 /* ---- the radios ---- */
 
 export const stateWord = r => ({ off: r.connected === false ? 'Off, not connected' : 'Off', missing: 'Not connected', starting: 'Starting', error: r.health.error, running: '' })[r.health.state];
+// Aircraft close by reach the limit of the converter on 1090 MHz. Their pulses
+// are read all the same, and less gain loses the distant ones.
+const clips = r => r.health.clipping > (isAdsb(r) ? .01 : .002);
 const until = h => new Date(h.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const windowOf = r => { const half = r.rate / 2 * (r.caps.usable || 1); return `${mhz(r.freq - half, 1)}–${mhz(r.freq + half, 1)} MHz`; };
 const job = r => !running(r) ? '' : r.reservation ? 'Reserved' : isAdsb(r) ? 'ADS-B' : r.auto ? 'Airband' : 'Free';
@@ -175,7 +178,7 @@ function doing(r) {
   if (h.missing > .001) return [`USB loses ${(h.missing * 100).toFixed(1)}%`, true];
   if (h.overruns > 5) return [`USB too slow, ${num(h.overruns)} gaps/s`, true];
   if (h.gain_cut) return [`Overload, gain −${h.gain_cut}%`, true];
-  if (h.clipping > .002) return [`Clipping ${(h.clipping * 100).toFixed(1)}%`, true];
+  if (clips(r)) return [`Clipping ${(h.clipping * 100).toFixed(1)}%`, true];
   if (r.reservation) return [`${r.reservation.who}, to ${until(r.reservation)}`];
   if (isAdsb(r)) return [`${state.status.adsb.rate} msg/s`];
   const n = saved().filter(x => covers(r, x.freq, 8000)).length;
@@ -256,9 +259,9 @@ function drawFront() {
   }
   const h = r.health, lvl = running(r) ? h.level : -80, bar = box.querySelector('.adcbar');
   bar.firstChild.style.width = `${Math.max(0, Math.min(100, (lvl + 60) / 60 * 100))}%`;
-  bar.className = `adcbar ${h.clipping > .002 ? 'hot' : lvl < -42 ? 'low' : ''}`;
+  bar.className = `adcbar ${clips(r) ? 'hot' : lvl < -42 ? 'low' : ''}`;
   text(bar.nextSibling, running(r) ? `${lvl.toFixed(0)} dBFS` : '–');
-  text($('fe-advice'), !running(r) ? stateWord(r) : h.clipping > .002 ? 'Clipping. Lower the gain.' : lvl < -42 ? 'Low. There is room for more gain.' : h.gain_cut ? `Overload protection holds back ${h.gain_cut}% of the gain. The second number is what is in use now.` : '');
+  text($('fe-advice'), !running(r) ? stateWord(r) : clips(r) ? 'Clipping. Lower the gain.' : isAdsb(r) && h.clipping > .0005 ? 'Aircraft close by clip a little. That is normal here.' : lvl < -42 ? 'Low. There is room for more gain.' : h.gain_cut ? `Overload protection holds back ${h.gain_cut}% of the gain. The second number is what is in use now.` : '');
   sync($('fe-health'), !running(r) ? [] : [['Measured rate', `${(h.actual_rate / 1e6).toFixed(3)} MS/s`], ['Missing samples', `${(h.missing * 100).toFixed(2)}%`], ['USB overruns', `${num(h.overruns || 0)} /s`], ['Clipping', `${(h.clipping * 100).toFixed(2)}%`], ['CPU', `${(h.load * 100).toFixed(0)}% of a core`], ['Clock error', `${r.ppm} ppm`], ['Restarts', String(h.restarts)], ...(r.antenna ? [['Antenna', r.antenna]] : [])], v => v[0], v => el('div', {}, el('dt', {}, v[0]), el('dd')), (n, v) => text(n.lastChild, v[1]));
 }
 

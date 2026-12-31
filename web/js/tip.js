@@ -27,7 +27,7 @@ const terms = {
   rds: ['RDS', 'Radio Data System: 1187.5 bit/s on a 57 kHz subcarrier.'],
   vor: ['VOR', 'The radial is the phase difference between the 30 Hz AM and the 30 Hz FM on the 9960 Hz subcarrier.'],
   waterfall: ['Waterfall', 'Power over frequency, newest on top.'],
-  clipping: ['Clipping', 'Share of samples at the limit of the converter. Anything above zero makes intermodulation products.'],
+  clipping: ['Clipping', 'Share of samples at the limit of the converter. Anything above zero makes intermodulation products. On 1090 MHz a few tenths of a percent, from aircraft close by, do no harm.'],
   missing: ['Missing samples', 'Samples lost between radio and computer, usually on a crowded USB bus.'],
   integrity: ['Integrity', 'NIC: containment radius. NACp: accuracy of the position. SIL: probability that the containment is exceeded. Higher is better.'],
 };
