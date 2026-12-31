@@ -10,6 +10,7 @@ import * as speakers from './speakers.js';
 import * as airband from './airband.js';
 import * as datalink from './datalink.js';
 import * as adsb from './adsb.js';
+import * as satellite from './satellite.js';
 import * as receiver from './receiver.js';
 import * as sound from './sound.js';
 
@@ -41,13 +42,14 @@ const views = {
   airband: ['Airband', airband, r => !isAdsb(r) && saved().some(x => covers(r, x.freq, 8000)), 'No radio is on the airband.', 125e6],
   datalink: ['Datalink', datalink, r => !isAdsb(r) && covers(r, 136.8e6, 3e5), 'No radio receives the data link channels, 136.650 to 136.975 MHz.', 136.8e6],
   adsb: ['ADS-B', adsb, isAdsb, 'No radio receives 1090 MHz.', 1090e6],
+  satellite: ['Satellites', satellite, r => !isAdsb(r) && satellite.receives(r), 'No radio is tuned to satellites, 1525 to 1627 MHz.', 1545.7e6],
 };
 if (!views[stage]) stage = 'airband';
 const feeds = (r, k) => running(r) && views[k][2](r);
 const feeders = k => state.radios.filter(r => feeds(r, k)).sort((a, b) => b.auto - a.auto);
 // best is the view for what a radio is tuned to, if there is one.
 function best(r) {
-  const hz = receiver.vfo(), k = isAdsb(r) ? 'adsb' : hz >= 136.5e6 && hz < 137.1e6 ? 'datalink' : hz >= 117.975e6 && hz < 136.5e6 ? 'airband' : '';
+  const hz = receiver.vfo(), k = isAdsb(r) ? 'adsb' : hz >= 136.5e6 && hz < 137.1e6 ? 'datalink' : hz >= 117.975e6 && hz < 136.5e6 ? 'airband' : r.freq > 1.5e9 && r.freq < 1.66e9 ? 'satellite' : '';
   return k && feeds(r, k) ? k : stage;
 }
 function stand(k) {
@@ -66,7 +68,7 @@ export function go(k) {
 }
 // pick selects a radio, and a view it feeds.
 function pick(id) { receiver.select(id); fits(); }
-function fits() { const r = current(); if (r && running(r) && !feeds(r, stage)) stand(best(r)); else drawTabs(); drawCards(); }
+function fits() { const r = current(); if (r && running(r) && r.freq > 1.5e9 && feeds(r, 'satellite')) satellite.open(r.freq); if (r && running(r) && !feeds(r, stage)) stand(best(r)); else drawTabs(); drawCards(); }
 function fold(v) {
   folded = v; store('folded', v);
   $('work').classList.toggle('folded', v);
@@ -88,10 +90,10 @@ function drawTabs() {
 async function assign(k) {
   const hz = views[k][4], r = await which(`Radio for ${views[k][0]}`, hz);
   if (!r) return;
-  if (k === 'airband' ? await change(r, { auto: true }, true) : k === 'adsb' ? await toAdsb(r) : await receiver.go(hz, {}, r, true)) { receiver.select(r.id); stand(k); }
+  if (k === 'airband' ? await change(r, { auto: true }, true) : k === 'adsb' ? await toAdsb(r) : k === 'satellite' ? await change(r, { freq: hz, auto: false }, true) : await receiver.go(hz, {}, r, true)) { receiver.select(r.id); stand(k); }
 }
 async function openBand(s) {
-  const k = { AIRBAND: 'airband', VDL2: 'datalink', 'ADS-B': 'adsb' }[s[3]];
+  const k = { AIRBAND: 'airband', VDL2: 'datalink', 'ADS-B': 'adsb', SATELLITES: 'satellite' }[s[3]];
   if (k) { if (feeders(k).length) { go(k); if (k === 'airband') receiver.whole(); if (k === 'datalink') receiver.look(136.6e6, 137.03e6); } else await assign(k); return; }
   await tuneTo((store('last') || {})[s[3]] || s[6] * 1e6);
 }
@@ -101,6 +103,13 @@ export async function tuneTo(hz, jump = true, use) {
   if (!await receiver.go(hz, {}, use, jump)) return;
   if (!active) location.hash = 'radios';
   fits();
+}
+// aim moves a radio as a whole, for signals that fill its window.
+export async function aim(hz) {
+  const r = state.radios.find(x => running(x) && !x.reservation && x.freq > 1.5e9 && x.freq < 1.7e9) || await which(`Radio for ${mhz(hz, 1)} MHz`, hz);
+  if (!r || !await change(r, { freq: Math.round(hz), auto: false })) return false;
+  receiver.select(r.id); stand('satellite'); drawCards();
+  return true;
 }
 export function lookAt(hex) { adsb.look(hex); if (active) go('adsb'); else { wanted = 'adsb'; location.hash = 'radios'; } }
 
@@ -156,7 +165,10 @@ export async function which(heading, hz) {
 
 /* ---- the radios ---- */
 
-export const stateWord = r => ({ off: 'Off', missing: 'Not connected', starting: 'Starting', error: r.health.error, running: '' })[r.health.state];
+export const stateWord = r => ({ off: r.connected === false ? 'Off, not connected' : 'Off', missing: 'Not connected', starting: 'Starting', error: r.health.error, running: '' })[r.health.state];
+// Aircraft close by reach the limit of the converter on 1090 MHz. Their pulses
+// are read all the same, and less gain loses the distant ones.
+const clips = r => r.health.clipping > (isAdsb(r) ? .01 : .002);
 const until = h => new Date(h.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const windowOf = r => { const half = r.rate / 2 * (r.caps.usable || 1); return `${mhz(r.freq - half, 1)}–${mhz(r.freq + half, 1)} MHz`; };
 const job = r => !running(r) ? '' : r.reservation ? 'Reserved' : isAdsb(r) ? 'ADS-B' : r.auto ? 'Airband' : 'Free';
@@ -166,11 +178,11 @@ function doing(r) {
   if (h.missing > .001) return [`USB loses ${(h.missing * 100).toFixed(1)}%`, true];
   if (h.overruns > 5) return [`USB too slow, ${num(h.overruns)} gaps/s`, true];
   if (h.gain_cut) return [`Overload, gain −${h.gain_cut}%`, true];
-  if (h.clipping > .002) return [`Clipping ${(h.clipping * 100).toFixed(1)}%`, true];
+  if (clips(r)) return [`Clipping ${(h.clipping * 100).toFixed(1)}%`, true];
   if (r.reservation) return [`${r.reservation.who}, to ${until(r.reservation)}`];
   if (isAdsb(r)) return [`${state.status.adsb.rate} msg/s`];
   const n = saved().filter(x => covers(r, x.freq, 8000)).length;
-  return [[n && `${n} channel${n === 1 ? '' : 's'}`, state.settings?.datalink?.enabled && covers(r, 136.8e6, 3e5) && 'VDL2'].filter(Boolean).join(' + ') || band.segmentAt(r.freq)[3]];
+  return [[n && `${n} channel${n === 1 ? '' : 's'}`, state.settings?.datalink?.enabled && covers(r, 136.8e6, 3e5) && 'VDL2', satellite.receives(r) && 'Satellites'].filter(Boolean).join(' + ') || band.segmentAt(r.freq)[3]];
 }
 const front = el('div', { id: 'front' }); // the controls of the selected radio
 function drawCards() {
@@ -195,6 +207,11 @@ function setJob(r, k) {
   else if (isAdsb(r)) tuneFrom(r, 98.1e6);
   else change(r, { auto: false }, true);
 }
+// power puts voltage on the antenna line, or takes it off.
+async function power(r, on) {
+  if (!on || await ask(`Power the antenna line of ${title(r)}?`, 'This puts a direct voltage (bias tee) on the antenna connector, for an amplifier that is fed through its cable. Do not turn it on if the line leads to an antenna or a device that shorts it or cannot take it.', 'Turn on')) await change(r, { bias_tee: on });
+  drawFront();
+}
 async function tuneFrom(r, hz) { if (await change(r, { freq: Math.round(hz), auto: false })) { receiver.select(r.id); fits(); } }
 function drawFront() {
   const r = current(), now = current, box = front;
@@ -217,11 +234,12 @@ function drawFront() {
         el('form', { class: 'kv', onsubmit: e => { e.preventDefault(); const v = parseFloat($('fe-center').value.replace(',', '.')); $('fe-center').blur(); if (v > 0) tuneFrom(now(), v * 1e6); } }, el('span', {}, 'Centre'), el('input', { id: 'fe-center', inputMode: 'decimal', ariaLabel: 'Centre frequency in MHz', onblur: () => setTimeout(drawFront) }), el('small', {}, 'MHz')),
         el('label', { class: 'kv' }, el('span', { 'data-term': 'bandwidth' }, 'Sample rate'), el('select', { id: 'fe-rate', onchange: async e => { if (!await change(now(), { rate: +e.target.value })) drawFront(); } }, ...r.caps.rates.map(v => el('option', { value: v }, `${v / 1e6} MS/s${v > r.caps.alone_rate ? ', needs its own USB bus' : ''}`)))),
         el('p', { class: 'note warn', id: 'fe-usb' }),
+        ...(r.caps.bias_tee ? [el('label', { class: 'gain', title: 'Voltage on the antenna connector (bias tee), for an amplifier fed through its cable' }, el('span', {}, 'Antenna power'), el('input', { type: 'checkbox', class: 'switch', id: 'fe-bias', onchange: e => power(now(), e.target.checked) }), el('output'))] : []),
         more('gain', 'Gain', ...rows, el('div', { class: 'adc', title: 'RMS level at the converter' }, el('span', {}, 'ADC level'), el('div', { class: 'adcbar' }, el('i')), el('output')), el('p', { class: 'note', id: 'fe-advice' })),
         more('health', 'Status', el('dl', { id: 'fe-health' }))] : []),
-      el('p', { class: 'row' }, el('button', { type: 'button', id: 'fe-power', onclick: () => { const c = now(); change(c, { enabled: !c.enabled }); } }), el('button', { type: 'button', onclick: () => setup(now()) }, 'Settings…'), el('button', { type: 'button', id: 'fe-release', onclick: () => api('DELETE', `/radios/${now().id}/reservation?who=${encodeURIComponent(now().reservation?.who || '')}`).catch(() => {}) }, 'Release'))]);
+      el('p', { class: 'row' }, el('button', { type: 'button', id: 'fe-power', onclick: () => { const c = now(); change(c, { enabled: !c.enabled }); } }), el('button', { type: 'button', onclick: () => setup(now()) }, 'Settings…'), el('button', { type: 'button', id: 'fe-release', onclick: () => api('DELETE', `/radios/${now().id}/reservation?who=${encodeURIComponent(now().reservation?.who || '')}`).catch(() => {}) }, 'Release'), el('button', { type: 'button', id: 'fe-gone', class: 'danger', onclick: () => remove(now()) }, 'Remove…'))]);
   }
-  text($('fe-power'), r.enabled ? 'Turn off' : 'Turn on'); $('fe-release').hidden = !r.reservation;
+  text($('fe-power'), r.enabled ? 'Turn off' : 'Turn on'); $('fe-release').hidden = !r.reservation; $('fe-gone').hidden = r.connected || running(r);
   if (!tuner) return;
   const j = job(r);
   for (const b of $('fe-job').children) { b.setAttribute('aria-pressed', b.dataset.k === j); b.disabled = !running(r) || !!r.reservation || b.dataset.k === 'ADS-B' && !reaches(r, 1090e6) || b.dataset.k === 'Airband' && !reaches(r, 125e6); }
@@ -230,19 +248,31 @@ function drawFront() {
   $('fe-center').disabled = j !== 'Free';
   if (document.activeElement !== $('fe-rate')) $('fe-rate').value = r.rate;
   $('fe-rate').disabled = !!r.reservation;
+  const bias = $('fe-bias');
+  if (bias) { if (!document.querySelector('dialog[open]')) bias.checked = r.bias_tee; bias.disabled = !!r.reservation; text(bias.nextSibling, r.bias_tee ? 'on' : 'off'); }
   $('fe-usb').hidden = !(r.health.overruns > 5);
   text($('fe-usb'), 'USB cannot carry this rate next to the other devices on its bus. Every gap adds noise around strong signals. Lower the rate, or move another radio to a different USB bus.');
   for (const i of box.querySelectorAll('[data-gain]')) {
     if (document.activeElement === i && i.matches(':active')) continue;
-    const g = r.caps.gains.find(o => o.name === i.dataset.gain), v = r.gains[g.name];
-    if (i.type === 'checkbox') { i.checked = v > g.min; text(i.nextSibling, v > g.min ? 'on' : 'off'); } else { i.value = v; text(i.nextSibling, v + (g.unit ? ' ' + g.unit : '')); }
+    const g = r.caps.gains.find(o => o.name === i.dataset.gain), v = r.gains[g.name], real = r.gains_now?.[g.name] ?? v;
+    if (i.type === 'checkbox') { i.checked = v > g.min; text(i.nextSibling, v > g.min ? 'on' : 'off'); } else { i.value = v; text(i.nextSibling, (real === v ? v : `${v} → ${real}`) + (g.unit ? ' ' + g.unit : '')); i.nextSibling.classList.toggle('cut', real !== v); }
   }
   const h = r.health, lvl = running(r) ? h.level : -80, bar = box.querySelector('.adcbar');
   bar.firstChild.style.width = `${Math.max(0, Math.min(100, (lvl + 60) / 60 * 100))}%`;
-  bar.className = `adcbar ${h.clipping > .002 ? 'hot' : lvl < -42 ? 'low' : ''}`;
+  bar.className = `adcbar ${clips(r) ? 'hot' : lvl < -42 ? 'low' : ''}`;
   text(bar.nextSibling, running(r) ? `${lvl.toFixed(0)} dBFS` : '–');
-  text($('fe-advice'), !running(r) ? stateWord(r) : h.clipping > .002 ? 'Clipping. Lower the gain.' : lvl < -42 ? 'Low. There is room for more gain.' : h.gain_cut ? `Overload protection has cut the gain by ${h.gain_cut}%.` : '');
+  text($('fe-advice'), !running(r) ? stateWord(r) : clips(r) ? 'Clipping. Lower the gain.' : isAdsb(r) && h.clipping > .0005 ? 'Aircraft close by clip a little. That is normal here.' : lvl < -42 ? 'Low. There is room for more gain.' : h.gain_cut ? `Overload protection holds back ${h.gain_cut}% of the gain. The second number is what is in use now.` : h.broadcasts?.length ? `AM radio on ${h.broadcasts.map(b => Math.round(b.khz)).join(' and ')} kHz overloads the amplifier. ${h.broadcasts.some(b => b.removed) ? 'Its sound is taken out of the airband. ' : ''}A medium wave blocking filter before the amplifier cures it.` : '');
   sync($('fe-health'), !running(r) ? [] : [['Measured rate', `${(h.actual_rate / 1e6).toFixed(3)} MS/s`], ['Missing samples', `${(h.missing * 100).toFixed(2)}%`], ['USB overruns', `${num(h.overruns || 0)} /s`], ['Clipping', `${(h.clipping * 100).toFixed(2)}%`], ['CPU', `${(h.load * 100).toFixed(0)}% of a core`], ['Clock error', `${r.ppm} ppm`], ['Restarts', String(h.restarts)], ...(r.antenna ? [['Antenna', r.antenna]] : [])], v => v[0], v => el('div', {}, el('dt', {}, v[0]), el('dd')), (n, v) => text(n.lastChild, v[1]));
+}
+
+// remove forgets a radio that is gone. Its card, its settings and its place
+// in the list go with it.
+async function remove(r) {
+  if (!await ask(`Remove ${title(r)}?`, 'It is not connected. Its name and settings are deleted. If you plug it in again, it comes back as a new radio.', 'Remove')) return;
+  try { await api('DELETE', `/radios/${r.id}`); } catch { return; }
+  state.radios = state.radios.filter(x => x.id !== r.id);
+  if (!current() && state.radios.length) pick(state.radios.find(running)?.id || state.radios[0].id);
+  drawCards(); drawTabs();
 }
 
 const field = (label, props, hint) => el('label', { class: 'field' }, el('span', {}, label), el(props.tag || 'input', props), hint ? el('small', {}, hint) : null);
@@ -315,7 +345,7 @@ export function start() {
   $('vw-fold').onclick = () => fold(!folded); $('vw-none').lastChild.onclick = () => assign(stage);
   fold(folded);
   sound.start();
-  on('radios status settings', () => { if (active) { if (!current()) receiver.show(true); drawCards(); drawTabs(); } });
+  on('radios status settings', () => { if (active) { if (!receiver.shown()) receiver.show(true); drawCards(); drawTabs(); } });
   // Remember where one was in each band.
   on('tuned', hz => { if (!active) return; const s = band.segmentAt(hz)[3]; if (s) store('last', { ...(store('last') || {}), [s]: hz }); drawTabs(); });
   on('receivers', () => { audio.known(new Set(state.receivers.map(r => r.id))); if (active) { drawTabs(); drawCards(); } });

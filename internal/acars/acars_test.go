@@ -129,3 +129,10 @@ func TestPlaces(t *testing.T) {
 		}
 	}
 }
+
+// The answer to a compressed message is a header alone. Nothing is missing.
+func TestCompressedReceipt(t *testing.T) {
+	if m := airports.Read("MA", `T.0&HDeF/k7Kq=$ff(zZV+uf|`, false); m.Summary != "Receipt for a compressed message" {
+		t.Error(m.Summary)
+	}
+}

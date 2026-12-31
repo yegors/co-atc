@@ -12,9 +12,18 @@ A complete rewrite. co-atc now runs the radios itself and needs no other program
 - Own decoders: ADS-B and Mode S, AM, FM, SSB and CW voice, VDL mode 2 and ACARS with their meaning, RDS, VOR and ILS.
 - All airband channels at once, with a timeline, transmitters told apart, automatic placing of radios, and several antennas added up in phase.
 - New interface: radar scope with arrival sequence, instruments, conflict warnings, replay, charts and weather layers; receiver with spectrum and waterfall; views for airband, data link and ADS-B. Works on phones.
+- Radio conversations as a chat: the answer of a crew is separated from the call of the controller by the carrier, even without a pause, and transcribed on its own. The log says who spoke, and how that is known.
+- The programme of a strong medium wave station that overloads the amplifier no longer sounds under every voice on the airband: co-atc finds the station and takes it out.
+- A replay is heard alone: monitored channels are silent until it ends.
+- Aircraft that are transmitting are marked on the map, in the list and in their details, while they speak.
 - Winds aloft measured by aircraft.
+- Satellites, with an L-band antenna: messages from ground stations to aircraft through Inmarsat, safety broadcasts to ships, Iridium satellites passing over, and how well GPS arrives. Signals nobody can read are listed as such.
+- Radios that are gone can be removed from the list.
 - LAN API: raw IQ with start times and known gaps, recordings, audio, spectrum, events, 24 hours of raw messages, rtl_tcp and Beast.
 - Settings in the browser, applied at once.
+- Antenna power (bias tee) for each radio, for an amplifier fed through its cable. Off by default.
+- Copies of strong signals, made when medium wave stations mix with them in the first amplifier, are recognized and kept silent instead of being logged as transmissions on other channels.
+- The Signal section shows only what the selected radio receives at this moment, measured by the code that opens the squelch.
 
 ### Changed
 

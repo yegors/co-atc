@@ -135,8 +135,15 @@ func (m *Manager) discover() {
 		m.log.Error("listing radios", "error", err)
 		return
 	}
+	here := map[string]bool{}
 	for _, in := range list {
+		here[in.ID] = true
 		m.adopt(in, nil)
+	}
+	for _, r := range m.allRadios() {
+		r.mu.Lock()
+		r.connected = here[r.ID]
+		r.mu.Unlock()
 	}
 }
 
@@ -158,9 +165,10 @@ func (m *Manager) adopt(in sdr.Info, cfg *Config) {
 		m.log.Info("found radio", "id", in.ID, "port", in.Port)
 	}
 	r := newRadio(in, *cfg, m.log)
+	r.life, r.end = context.WithCancel(m.ctx)
 	m.radios[in.ID] = r
 	m.wg.Add(2)
-	go func() { defer m.wg.Done(); r.run(m.ctx) }()
+	go func() { defer m.wg.Done(); r.run(r.life) }()
 	go func() { defer m.wg.Done(); m.serveRTLTCP(r) }()
 }
 
@@ -306,6 +314,45 @@ func (m *Manager) Tune(id string, c Change) (Status, error) {
 	}
 	m.plan()
 	return r.Status(), nil
+}
+
+// Remove forgets a radio that is no longer connected, with its settings. It
+// comes back as a new one if it is ever plugged in again.
+func (m *Manager) Remove(id string) error {
+	r, err := m.Radio(id)
+	if err != nil {
+		return err
+	}
+	list, err := sdr.List()
+	if err != nil {
+		return err
+	}
+	for _, in := range list {
+		if in.ID == r.ID {
+			return errors.New("this radio is still connected. Unplug it first, or turn it off")
+		}
+	}
+	if s := r.Status(); s.Reservation != nil {
+		return &ReservedError{*s.Reservation}
+	}
+	if err := m.store.Delete(kindRadio, r.ID); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	delete(m.radios, r.ID)
+	m.mu.Unlock()
+	r.end()
+	for _, rx := range m.allReceivers() { // channels tied to it may use any other
+		if c := rx.Status().ReceiverConfig; c.Radio == r.ID {
+			c.Radio = ""
+			if _, err := m.SaveReceiver(c); err != nil {
+				return err
+			}
+		}
+	}
+	m.plan()
+	m.log.Info("removed radio", "id", r.ID)
+	return nil
 }
 
 // Reserve holds a radio's tuning for one client. When it ends the radio

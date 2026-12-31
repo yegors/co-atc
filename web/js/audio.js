@@ -25,6 +25,8 @@ export const audio = {
     Object.assign(lim.threshold, { value: -8 }); lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = .003; lim.release.value = .15;
     this.out = this.ctx.createAnalyser(); this.out.fftSize = 2048;
     this.gain.connect(lim).connect(this.out).connect(this.ctx.destination);
+    // What is heard live goes through here, so that a replay is heard alone.
+    this.live = this.ctx.createGain(); this.live.connect(this.gain);
     this.heads = new Map();
     this.strips = new Map();
     this.sock = connect(wsURL('/api/audio'), { open: () => this.update(), message: b => this.play(b) });
@@ -42,7 +44,7 @@ export const audio = {
     emit('listening');
   },
   // muteAll silences everything: channels, the dial and replays.
-  muteAll() { this.source?.stop(); this.source = null; this.clip = null; emit('clip'); this.set([...this.listening], false); },
+  muteAll() { this.end(); this.set([...this.listening], false); },
   // known drops what no longer exists on the server.
   known(ids) {
     let gone = false;
@@ -56,7 +58,7 @@ export const audio = {
   mix() { for (const [id, g] of this.strips || []) g.gain.value = !this.listening.has(id) || this.solo && this.solo !== id ? 0 : this.levels[id] ?? 1; },
   strip(id) {
     let g = this.strips.get(id);
-    if (!g) { g = this.ctx.createGain(); g.connect(this.gain); this.strips.set(id, g); this.mix(); }
+    if (!g) { g = this.ctx.createGain(); g.connect(this.live); this.strips.set(id, g); this.mix(); }
     return g;
   },
   // Frames of one receiver play back to back. If they come late, playback
@@ -98,17 +100,28 @@ export const audio = {
     this.taping = { id, parts: [], since: Date.now(), title };
     emit('taping');
   },
+  end() {
+    const s = this.source;
+    this.source = null; this.clip = null; this.asked = null;
+    s?.stop();
+    this.live?.gain.setTargetAtTime(1, this.ctx.currentTime, .03);
+    emit('clip');
+  },
   async replay(id) {
     this.start();
-    this.source?.stop();
-    if (this.clip === id) { this.clip = null; emit('clip'); return; }
+    const again = this.clip === id;
+    this.end();
+    if (again) return;
+    const mine = this.asked = {};
     const r = await fetch(`/api/transmissions/${id}/audio`);
     if (!r.ok) { toast('That recording is no longer in memory'); return; }
     const b = await this.ctx.decodeAudioData(await r.arrayBuffer());
+    if (this.asked !== mine) return; // another one was chosen while this was loading
     const s = this.ctx.createBufferSource();
     s.buffer = b;
     s.connect(this.gain);
-    s.onended = () => { if (this.source === s) { this.clip = null; emit('clip'); } };
+    s.onended = () => { if (this.source === s) this.end(); };
+    this.live.gain.setTargetAtTime(0, this.ctx.currentTime, .015);
     this.source = s;
     this.clip = id;
     s.start();

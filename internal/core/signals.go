@@ -1,10 +1,12 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +29,8 @@ type DataBurst struct {
 	Time    time.Time  `json:"time"`
 	Freq    uint64     `json:"freq"`
 	Radio   string     `json:"radio"`
-	Signal  float64    `json:"signal"` // dBFS
+	Link    string     `json:"link,omitempty"` // sat: through a satellite, otherwise VDL mode 2
+	Signal  float64    `json:"signal"`         // dBFS
 	SNR     float64    `json:"snr"`
 	Offset  float64    `json:"offset"`  // hertz off the channel
 	Error   float64    `json:"error"`   // how blurred the symbols are, 0 = perfect
@@ -67,6 +70,7 @@ const (
 type datalog struct {
 	mu   sync.Mutex
 	list []DataBurst
+	sat  []DataBurst // those through satellites, which would crowd out the others
 	join acars.Joiner
 	on   map[uint64]string // radio that covers a channel
 	seen map[uint64]int    // transmissions per channel
@@ -102,22 +106,27 @@ func (a *App) datalink(ctx context.Context) {
 }
 
 func (a *App) dataChannel(ctx context.Context, freq uint64) {
-	d := vdl2.NewDemod()
-	a.receive(ctx, freq, vdl2.Rate, dataWidth, func(id string) {
-		a.data.mu.Lock()
-		a.data.on[freq] = id
-		a.data.mu.Unlock()
-	}, func(id string, iq []complex64, at time.Time) {
-		if !a.Settings().Datalink.Enabled {
-			return
-		}
-		d.Process(iq, func(b vdl2.Burst) { a.burst(b, freq, id, at) })
+	again(ctx, func() bool {
+		d := vdl2.NewDemod()
+		return a.receive(ctx, "", freq, vdl2.Rate, dataWidth, func(id string) {
+			a.data.mu.Lock()
+			a.data.on[freq] = id
+			a.data.mu.Unlock()
+		}, func(id string, iq []complex64, at time.Time) {
+			if !a.Settings().Datalink.Enabled {
+				return
+			}
+			d.Process(iq, func(b vdl2.Burst) { a.burst(b, freq, id, at) })
+		})
 	})
 }
 
 // receive hands a band to fn in pieces of 20 ms, in a goroutine of its own
 // with a short queue, so that slow work costs samples here and nowhere else.
-func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float64, source func(string), fn func(id string, iq []complex64, at time.Time)) {
+// It returns when ctx ends, or with false when fn has failed.
+func (a *App) receive(ctx context.Context, only string, freq uint64, rate uint32, width float64, source func(string), fn func(id string, iq []complex64, at time.Time)) (ok bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	type block struct {
 		iq []complex64
 		at time.Time
@@ -128,7 +137,14 @@ func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float
 	cur := ""
 	var pend []complex64
 	var began time.Time
-	go a.Radios.Watch(ctx, freq, rate, width, func() string { return "" }, func(id string) {
+	watch := func(source func(string), fn func([]complex64, time.Time)) {
+		if only != "" {
+			a.Radios.WatchOn(ctx, only, freq, rate, width, source, fn)
+		} else {
+			a.Radios.Watch(ctx, freq, rate, width, func() string { return "" }, source, fn)
+		}
+	}
+	go watch(func(id string) {
 		mu.Lock()
 		cur = id
 		mu.Unlock()
@@ -155,9 +171,35 @@ func (a *App) receive(ctx context.Context, freq uint64, rate uint32, width float
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return true
 		case b := <-queue:
-			fn(b.id, b.iq, b.at)
+			if !a.contain(freq, func() { fn(b.id, b.iq, b.at) }) {
+				return false
+			}
+		}
+	}
+}
+
+// contain runs a decoder. What comes off the air can be anything, and a
+// mistake in reading it must not take the station down.
+func (a *App) contain(freq uint64, work func()) (ok bool) {
+	defer func() {
+		if e := recover(); e != nil {
+			a.log.Error("decoder failed, starting it again", "freq", freq, "error", e, "stack", string(debug.Stack()))
+			ok = false
+		}
+	}()
+	work()
+	return true
+}
+
+// again repeats a receiver that failed, with a new decoder, after a pause.
+func again(ctx context.Context, run func() bool) {
+	for !run() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
 		}
 	}
 }
@@ -196,31 +238,44 @@ func (a *App) burst(b vdl2.Burst, freq uint64, id string, at time.Time) {
 		}
 		if x.Kind == "text" {
 			keep = true
-			text := x.Text
-			a.data.mu.Lock()
-			x.Group, text, x.Parts, x.Missing, x.Repeat = a.data.join.Add(acars.Part{Reg: x.Reg, Number: x.Number, Text: x.Text, More: x.More, Time: at}, t.ID)
-			a.data.mu.Unlock()
-			if x.Parts > 1 || x.Missing {
-				x.Full = text
-			}
-			m := reader.Read(x.Label, text, x.Down)
-			x.Meaning, x.Title = &m, m.Title
+			a.explain(&x, t.ID, at)
 		}
 		t.Texts = append(t.Texts, x)
 	}
+	a.logData(t, keep)
+}
+
+// explain joins a text with the parts before it and says what it means.
+func (a *App) explain(x *DataText, id int64, at time.Time) {
+	a.data.mu.Lock()
+	first, text, parts, missing, repeat := a.data.join.Add(acars.Part{Reg: x.Reg, Number: x.Number, Text: x.Text, More: x.More, Time: at}, id)
+	a.data.mu.Unlock()
+	x.Group, x.Parts, x.Missing, x.Repeat = first, parts, missing, repeat
+	if x.Parts > 1 || x.Missing {
+		x.Full = text
+	}
+	m := reader.Read(x.Label, text, x.Down)
+	x.Meaning, x.Title = &m, m.Title
+}
+
+func (a *App) logData(t DataBurst, keep bool) {
 	if keep { // the signal itself is only of interest while it is fresh
 		c := t
 		c.Symbols = nil
-		a.History.AddDatalink(t.ID, at, c)
+		a.History.AddDatalink(t.ID, t.Time, c)
 	}
 	a.data.mu.Lock()
-	a.data.seen[freq]++
-	if len(t.Texts) > 0 {
-		a.data.used[freq]++
+	list := &a.data.sat
+	if t.Link == "" {
+		list = &a.data.list
+		a.data.seen[t.Freq]++
+		if len(t.Texts) > 0 {
+			a.data.used[t.Freq]++
+		}
 	}
-	a.data.list = append(a.data.list, t)
-	if len(a.data.list) > dataKept+200 {
-		a.data.list = slices.Clone(a.data.list[200:])
+	*list = append(*list, t)
+	if len(*list) > dataKept+200 {
+		*list = slices.Clone((*list)[200:])
 	}
 	a.data.mu.Unlock()
 	a.Publish("datalink", t)
@@ -241,28 +296,67 @@ type DataChannel struct {
 
 // restoreData brings back the texts from before a restart.
 func (a *App) restoreData() {
-	list, err := history.Datalink[DataBurst](a.History, 0, 1000, "")
-	if err != nil {
-		a.log.Error("reading old texts", "error", err)
-		return
-	}
-	slices.Reverse(list)
-	a.data.list = list
-	for _, t := range list {
-		a.data.used[t.Freq]++
+	for _, link := range []string{"vhf", "sat"} {
+		list, err := a.oldData(0, 1000, "", link)
+		if err != nil {
+			a.log.Error("reading old texts", "error", err)
+			return
+		}
+		slices.Reverse(list)
+		if link == "sat" {
+			a.data.sat = list
+			continue
+		}
+		a.data.list = list
+		for _, t := range list {
+			a.data.used[t.Freq]++
+		}
 	}
 }
 
-// DataLog returns recent transmissions, of one aircraft if hex is given. With
-// a search or a time to start from, it looks in the history of seven days,
-// which has only transmissions with texts.
-func (a *App) DataLog(hex string, before int64, limit int, search string) (DataState, error) {
+func onLink(t DataBurst, link string) bool {
+	return link == "" || (t.Link == "sat") == (link == "sat")
+}
+
+// oldData reads the history, newest first. One link may fill it for hours, so
+// it goes on until it has enough of the other.
+func (a *App) oldData(before int64, limit int, search, link string) ([]DataBurst, error) {
+	out := []DataBurst{}
+	limit = max(1, min(limit, 1000))
+	term := search
+	if term == "" && link == "sat" {
+		term = `"link":"sat"`
+	}
+	for range 40 {
+		list, err := history.Datalink[DataBurst](a.History, before, 1000, term)
+		if err != nil {
+			return out, err
+		}
+		for _, t := range list {
+			if onLink(t, link) {
+				if out = append(out, t); len(out) == limit {
+					return out, nil
+				}
+			}
+		}
+		if len(list) < 1000 {
+			break
+		}
+		before = list[len(list)-1].ID
+	}
+	return out, nil
+}
+
+// DataLog returns recent transmissions, of one aircraft if hex is given, over
+// one link (vhf, sat) or all. With a search or a time to start from, it looks
+// in the history of seven days, which has only transmissions with texts.
+func (a *App) DataLog(hex string, before int64, limit int, search, link string) (DataState, error) {
 	s := DataState{Enabled: a.Settings().Datalink.Enabled, List: []DataBurst{}}
 	if before > 0 || search != "" {
 		if search == "" {
 			search = hex
 		}
-		list, err := history.Datalink[DataBurst](a.History, before, limit, search)
+		list, err := a.oldData(before, limit, search, link)
 		s.List = list
 		return s, err
 	}
@@ -271,12 +365,18 @@ func (a *App) DataLog(hex string, before int64, limit int, search string) (DataS
 	for _, f := range dataChannels {
 		s.Channels = append(s.Channels, DataChannel{f, a.data.on[f], a.data.seen[f]})
 	}
-	for i := len(a.data.list) - 1; i >= 0 && len(s.List) < limit; i-- {
-		t := a.data.list[i]
-		if hex == "" || slices.ContainsFunc(t.Texts, func(x DataText) bool { return strings.EqualFold(x.Hex, hex) }) {
-			s.List = append(s.List, t)
+	for _, list := range [][]DataBurst{a.data.list, a.data.sat} {
+		n := 0
+		for i := len(list) - 1; i >= 0 && n < limit; i-- {
+			t := list[i]
+			if onLink(t, link) && (hex == "" || slices.ContainsFunc(t.Texts, func(x DataText) bool { return strings.EqualFold(x.Hex, hex) })) {
+				s.List = append(s.List, t)
+				n++
+			}
 		}
 	}
+	slices.SortFunc(s.List, func(x, y DataBurst) int { return cmp.Compare(y.ID, x.ID) })
+	s.List = s.List[:max(0, min(len(s.List), limit))]
 	return s, nil
 }
 
@@ -333,7 +433,8 @@ func (a *App) Feed(ctx context.Context, addr uint32, open <-chan int64, list fun
 				RSSI: math.Round(s.Signal*10) / 10, Fixed: s.Fixed, Data: fmt.Sprintf("%X", s.Data)}
 			next++
 			if m.CPR != nil {
-				if ac, ok := a.Traffic.Look(s.Addr); ok {
+				// Only if this message was accepted: an older place is not its own.
+				if ac, ok := a.Traffic.Look(s.Addr); ok && s.Time.Sub(ac.PosAt).Abs() < 500*time.Millisecond {
 					h.Lat, h.Lon = ac.Lat, ac.Lon
 				}
 			}
@@ -367,24 +468,29 @@ func (a *App) Feed(ctx context.Context, addr uint32, open <-chan int64, list fun
 }
 
 // Decode turns a signal into its meaning for as long as ctx lives. kind is
-// beacon or fm. emit gets beacon.Reading or rds.Station.
-func (a *App) Decode(ctx context.Context, kind string, freq uint64, emit func(any)) error {
+// beacon or fm. emit gets beacon.Reading or rds.Station. With a radio named,
+// only what that one receives counts.
+func (a *App) Decode(ctx context.Context, kind, only string, freq uint64, emit func(any)) error {
 	switch kind {
 	case "beacon":
 		if freq < 108e6 || freq > 118e6 {
 			return errors.New("beacons are between 108 and 118 MHz")
 		}
-		d := beacon.New()
-		a.receive(ctx, freq, beacon.Rate, 24000, nil, func(_ string, iq []complex64, _ time.Time) {
-			d.Process(iq, func(r beacon.Reading) { emit(r) })
+		again(ctx, func() bool {
+			d := beacon.New()
+			return a.receive(ctx, only, freq, beacon.Rate, 24000, nil, func(_ string, iq []complex64, _ time.Time) {
+				d.Process(iq, func(r beacon.Reading) { emit(r) })
+			})
 		})
 	case "fm":
 		if freq < 64e6 || freq > 108e6 {
 			return errors.New("broadcast stations are between 64 and 108 MHz")
 		}
-		d := rds.New()
-		a.receive(ctx, freq, rds.Rate, 200000, nil, func(_ string, iq []complex64, _ time.Time) {
-			d.Process(iq, func(s rds.Station) { emit(s) })
+		again(ctx, func() bool {
+			d := rds.New()
+			return a.receive(ctx, only, freq, rds.Rate, 200000, nil, func(_ string, iq []complex64, _ time.Time) {
+				d.Process(iq, func(s rds.Station) { emit(s) })
+			})
 		})
 	default:
 		return errors.New("kind must be beacon or fm")

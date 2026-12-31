@@ -11,10 +11,13 @@ All code here is our own. These projects were studied for how the hardware behav
 | [rtl-sdr-blog](https://github.com/rtlsdrblog/rtl-sdr-blog) | GPL-2.0 | how the RTL-SDR Blog V4 switches its inputs, converter and broadcast traps |
 | [dumpvdl2](https://github.com/szpajder/dumpvdl2), [vdlm2dec](https://github.com/TLeconte/vdlm2dec) | GPL-3.0, GPL-2.0 | how VDL mode 2 bursts look on the air; layers of the messages |
 | [libacars](https://github.com/szpajder/libacars) | MIT | which messages travel inside ACARS (ARINC 622, CPDLC, MIAM) and how they are framed |
+| [JAERO](https://github.com/jontio/JAERO) | MIT | which Inmarsat channels carry aircraft data, and their unit types |
+| [Scytale-C](https://bitbucket.org/scytalec/scytalec), [SatDump](https://github.com/SatDump/SatDump) | GPL-3.0 | packets of Inmarsat-C and how broadcasts are split |
+| [iridium-toolkit](https://github.com/muccc/iridium-toolkit) | BSD-2-Clause | layout of the Iridium ring alert |
 | [redsea](https://github.com/windytan/redsea) | MIT | handling of RDS block errors |
 | [libhackrf](https://github.com/greatscottgadgets/hackrf), [libairspy](https://github.com/airspy/airspyone_host) | BSD-style | device commands |
 
-**Specifications:** J. Sun, [The 1090 Megahertz Riddle](https://mode-s.org/1090mhz/); ICAO Annex 10 Volume IV; [Mapbox Vector Tile 2.1](https://github.com/mapbox/vector-tile-spec).
+**Specifications:** J. Sun, [The 1090 Megahertz Riddle](https://mode-s.org/1090mhz/); ICAO Annex 10 Volumes III and IV; IS-GPS-200; [Mapbox Vector Tile 2.1](https://github.com/mapbox/vector-tile-spec).
 
 **Papers:** Y. Ephraim and D. Malah, speech enhancement by log-spectral amplitude (1985); R. Martin, noise estimation by minimum statistics (2001); I. Cohen, improved minima controlled recursive averaging (2003).
 

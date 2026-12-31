@@ -85,9 +85,13 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 	get("/api/datalink", func(r *http.Request) (any, error) {
 		before, limit, search := page(r)
-		return a.DataLog(r.URL.Query().Get("hex"), before, limit, search)
+		return a.DataLog(r.URL.Query().Get("hex"), before, limit, search, r.URL.Query().Get("link"))
 	})
 	get("/api/winds", s.winds)
+	get("/api/satellite", func(r *http.Request) (any, error) {
+		freq, _ := strconv.ParseUint(r.URL.Query().Get("symbols"), 10, 64)
+		return a.Satellites(freq), nil
+	})
 	mux.HandleFunc("GET /api/messages", s.messages)
 	s.recordings(mux)
 	get("/api/events", func(r *http.Request) (any, error) { return a.History.Events(page(r)) })

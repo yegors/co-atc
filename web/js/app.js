@@ -5,6 +5,7 @@ import * as scope from './scope.js';
 import * as traffic from './traffic.js';
 import * as flight from './flight.js';
 import * as alerts from './alerts.js';
+import * as chat from './chat.js';
 import * as deck from './deck.js';
 import * as wx from './wx.js';
 import * as replay from './replay.js';
@@ -83,7 +84,7 @@ addEventListener('keyup', e => { if (e.key === ' ') assistant.release(); });
 addEventListener('blur', () => assistant.release());
 
 on('area', a => { text($('station'), a.home.ident ? a.home.iata || a.home.ident : ''); $('station').title = a.home.name || ''; $('welcome').hidden = !!a.home.ident; });
-tip.start();
+tip.start(); chat.start();
 for (const m of [scope, traffic, flight, alerts, deck, wx, replay, tools, radios, assistant, settings]) m.start();
 show(location.hash.slice(1));
 start();

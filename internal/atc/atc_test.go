@@ -218,6 +218,38 @@ func TestMissingAltitude(t *testing.T) {
 	}
 }
 
+func TestNamed(t *testing.T) {
+	list := []traffic.Aircraft{{Hex: "1", Callsign: "ACA1174", Airline: "Air Canada"}, {Hex: "3", Callsign: "CGABC", Airframe: ref.Airframe{Reg: "C-GABC"}}, {Hex: "5", Callsign: "POE664", Airline: "Porter Airlines"}}
+	for text, want := range map[string]Name{
+		"Air Canada 1174 heavy, turn left heading 240":      {Hex: "1", First: true},
+		"Left 240, Air Canada 1174 heavy, good evening":     {Hex: "1", Last: true},
+		"Toronto Tower, Porter six six four with you":       {Hex: "5"},
+		"Golf Alpha Bravo Charlie, cleared to land":         {Hex: "3", First: true},
+		"Cleared to land, Charlie Golf Alpha Bravo Charlie": {Hex: "3", Last: true},
+	} {
+		got := Named(text, list)
+		if len(got) != 1 || got[0].Hex != want.Hex || got[0].First != want.First || got[0].Last != want.Last {
+			t.Errorf("%q: %+v, want %+v", text, got, want)
+		}
+	}
+	if n := Named("Air Canada 1174, traffic is Porter 664", list); len(n) != 2 || n[0].Hex != "1" {
+		t.Errorf("order: %+v", n)
+	}
+	for text, want := range map[string]bool{"Toronto Tower, Porter 664 on final": true, "Tower Porter 664": true, "Porter 664 contact tower": false, "Contact tower 118.7": false, "Good evening": false} {
+		if CallsStation(text) != want {
+			t.Errorf("%q calls a station: want %v", text, want)
+		}
+	}
+}
+
+func TestCallsSomebody(t *testing.T) {
+	for text, want := range map[string]bool{"Canada 258, across Kilo, wind 320 at 4": true, "Speedbird five twenty cleared for takeoff": true, "Turn left heading 240": false, "Stand by": false, "Runway 23, cleared to land": false, "Roger": false} {
+		if CallsSomebody(text) != want {
+			t.Errorf("%q: want %v", text, want)
+		}
+	}
+}
+
 func TestMentioned(t *testing.T) {
 	list := []traffic.Aircraft{
 		{Hex: "1", Callsign: "ACA1174", Airline: "Air Canada"},
@@ -235,7 +267,17 @@ func TestMentioned(t *testing.T) {
 		"Air Canada one one seven, good evening":                            {"4"},
 		"Porter six sixty-four, descend five thousand":                      {"5"},
 		"Taxi via Alpha, Bravo, Charlie, hold short":                        nil,
-		"": nil,
+		// Not all was understood, but only one aircraft fits.
+		"1174, descend 3000":                         {"1"},
+		"Envoy 1174, turn left heading 270":          {"1"},
+		"Left 240, Envoy 435":                        {"2"},
+		"Left three three zero, one one seven four.": {"1"},
+		"Air Canada 1184, descend 3000":              {"1"},
+		"Envoy 1184, descend 3000":                   nil,
+		"Reduce speed 435":                           nil,
+		"Turn left heading 117":                      nil,
+		"117 and Porter 664":                         {"5"},
+		"":                                           nil,
 	} {
 		if got := Mentioned(text, list); !slices.Equal(got, want) {
 			t.Errorf("%q: %v, want %v", text, got, want)

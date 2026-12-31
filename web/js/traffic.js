@@ -3,6 +3,7 @@
 import { $, el, icon, sync, text, mmss, pad, deg, store, ago } from './util.js';
 import { state, on, name, choose, phases, phase, quiet, now, seconds, filter, filterKeys, setFilter, passes } from './live.js';
 import { center } from './scope.js';
+import { talking, sure } from './chat.js';
 import { distance, spacingNeeded, wake, wrap } from './geo.js';
 
 let view = store('list') || 'targets', sort = store('sort') || { by: 'distance', up: true }, lost = false;
@@ -68,7 +69,9 @@ function fill(n, a) {
   text(ph, q > 15 ? `−${ago(q).replace(' min', 'm').replace(' ', '')}` : code);
   ph.title = `${phase(a)[1]}${a.runway ? ' ' + a.runway : ''}`;
   text(who.children[0], name(a));
-  text(who.children[1], [a.type || '?', a.runway && 'RWY ' + a.runway].filter(Boolean).join('  '));
+  const tx = talking.get(a.hex);
+  n.classList.toggle('talks', !!tx);
+  text(who.children[1], tx ? `TX ${(tx.freq / 1e6).toFixed(3)}${sure(tx.how) ? '' : ' ?'}` : [a.type || '?', a.runway && 'RWY ' + a.runway].filter(Boolean).join('  '));
   text(alt.children[0], a.on_ground ? 'GND' : a.alt === undefined ? '–' : String(a.alt));
   alt.children[0].className = dir > 0 ? 'rise' : dir < 0 ? 'sink' : '';
   text(alt.children[1], a.on_ground || a.sel_alt === undefined || Math.abs(a.sel_alt - a.alt) < 200 ? ' ' : `sel ${Math.round(a.sel_alt / 100) * 100}`);

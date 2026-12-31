@@ -22,11 +22,12 @@ type Reading struct {
 	Quality float64    `json:"quality"`          // 0 to 1, how steady the reading is
 	DDM     *float64   `json:"ddm,omitempty"`    // ILS: difference of modulation; positive = the 90 Hz side, left of the centre line on approach
 	Ident   string     `json:"ident,omitempty"`  // Morse name
+	Age     float64    `json:"ident_age"`        // seconds since the name was last heard in full
 	Tone    bool       `json:"tone"`             // the Morse tone is on now
-	Morse   string     `json:"morse,omitempty"`  // the last signs as dots and dashes
+	Morse   string     `json:"morse,omitempty"`  // the same as dots and dashes
 	Signal  float64    `json:"signal"`           // carrier over noise, dB
 	Var     float64    `json:"var"`              // VOR: depth of the turning signal, normally 0.3
-	Ref     float64    `json:"ref"`              // VOR: depth of the reference, normally 0.3
+	Ref     float64    `json:"ref"`              // VOR: depth of the reference, normally 0.3; 0 until it is known
 	M90     float64    `json:"m90"`              // ILS depths, normally 0.2
 	M150    float64    `json:"m150"`
 	Phases  [2]float64 `json:"phases"` // of the two 30 Hz signals, degrees, for drawing
@@ -50,6 +51,7 @@ type Reader struct {
 	n     int64
 	fit   [2][120]float64 // for the part above the carrier and the part below
 	count float64
+	depth float64 // of the reference, squared, averaged like fit
 	kind  string
 	since int
 	keyer
@@ -125,11 +127,12 @@ func (r *Reader) second(z []complex64) Reading {
 	sort.Float64s(noise)
 	floor := noise[len(noise)/2] / math.Ln2
 	out := Reading{Signal: math.Round(10*math.Log10(pw(best)/floor+1e-9)*10) / 10}
-	out.Ident, out.Tone, out.Morse = r.name, r.on, r.hist
-	if out.Signal < 18 {
-		r.count, r.kind = 0, ""
+	if out.Signal < 18 { // no carrier: nothing heard before is true any more
+		r.count, r.depth, r.kind, r.keyer = 0, 0, "", keyer{}
 		return out
 	}
+	r.forget()
+	out.Ident, out.Tone, out.Morse, out.Age = r.name, r.on, r.sent, float64(r.quiet)/4
 	near, side := math.Sqrt(pw(best+1)/pw(best)), 1.0
 	if pw(best-1) > pw(best+1) {
 		near, side = math.Sqrt(pw(best-1)/pw(best)), -1
@@ -200,8 +203,19 @@ func (r *Reader) second(z []complex64) Reading {
 			r.fit[side][i] += (fit[i] - r.fit[side][i]) / r.count
 		}
 	}
-	rad, lean, peak, rival := bearing(&r.fit)
-	out.Ref = (pattern(0, vari+rad+lean) + pattern(1, vari+rad-lean)) / low
+	rad, _, peak, rival := bearing(&r.fit)
+	// Its depth is measured by power, not by the pattern: the tone may be some
+	// hertz off, which a pattern of a whole second does not forgive. One second
+	// is too short to tell it from the noise, so this too is an average.
+	power := -floor * 2 * 1121
+	for k := -560; k <= 560; k++ {
+		power += pw(best+9960+k) + pw(best-9960+k)
+	}
+	carrier := pw(best-2) + pw(best-1) + pw(best) + pw(best+1) + pw(best+2)
+	r.depth += (2*power/carrier - r.depth) / r.count
+	if r.count >= 60 {
+		out.Ref = math.Round(math.Sqrt(math.Max(0, r.depth))*1000) / 1000
+	}
 	r.key(audio, t0)
 	switch {
 	case out.Var > .15 && out.Var < .6 && peak > 1.44+9.5/math.Sqrt(math.Ceil(r.count/4)) && rival-1.44 < .5*(peak-1.44):
@@ -251,7 +265,8 @@ func bearing(fit *[2][120]float64) (deg, lean, peak, rival float64) {
 	}
 	// Between the 3 degree steps: each side's own top.
 	top := func(f *[120]float64, k int) float64 {
-		l, m, h := f[(k+119)%120], f[(k+120)%120], f[(k+1)%120]
+		// k can lie past either end; the angle keeps that, so that both can be averaged
+		l, m, h := f[(k+119)%120], f[(k+120)%120], f[(k+121)%120]
 		if c := l - 2*m + h; c < 0 {
 			return 3 * (float64(k) + math.Max(-.5, math.Min(.5, .5*(l-h)/c)))
 		}
@@ -270,10 +285,13 @@ type keyer struct {
 	marks []int
 	sign  string
 	word  string
-	hist  string
 	seen  map[string]int
 	name  string
+	sent  string // the signs of name as they came
+	signs string // the signs of word
+	quiet int    // quarter seconds since name was heard
 	high  float64
+	side  float64
 	low   float64
 	unit  float64
 	rest  []float64
@@ -287,11 +305,16 @@ func (k *keyer) key(audio []float64, t0 float64) {
 		k.unit = 11 // 110 ms, usual for beacons
 	}
 	for s := low * 3 / 4; s+step <= low; s += step {
-		var a complex128
-		for i := s; i < s+step; i++ {
-			a += complex(audio[i], 0) * cmplx.Rect(1, -2*math.Pi*1020*(t0+float64(i)/low))
+		tone := func(hz float64) float64 {
+			var a complex128
+			for i := s; i < s+step; i++ {
+				a += complex(audio[i], 0) * cmplx.Rect(1, -2*math.Pi*hz*(t0+float64(i)/low))
+			}
+			return cmplx.Abs(a) * 2 / step
 		}
-		v := cmplx.Abs(a) * 2 / step
+		v := tone(1020)
+		// Noise is as strong beside the tone as on it.
+		k.side += ((tone(820)+tone(1220))/2 - k.side) * .01
 		k.rest = append(k.rest, v)
 		if len(k.rest) < 3 {
 			continue
@@ -308,7 +331,7 @@ func (k *keyer) key(audio []float64, t0 float64) {
 		} else {
 			k.low += (v - k.low) * .002
 		}
-		on := v > k.low+(k.high-k.low)*.5 && k.high > 2.8*k.low && k.high > .03 && k.high < .25
+		on := v > k.low+(k.high-k.low)*.5 && k.high > 2.8*k.low && k.high > 2.2*k.side && k.high > .03 && k.high < .25
 		k.run++
 		if on != k.on {
 			if k.on {
@@ -359,10 +382,7 @@ func (k *keyer) letter() {
 	if k.sign == "" {
 		return
 	}
-	k.hist += k.sign + " "
-	if len(k.hist) > 40 {
-		k.hist = k.hist[len(k.hist)-40:]
-	}
+	k.signs += k.sign + " "
 	if c, ok := morse[k.sign]; ok {
 		k.word += c
 	} else {
@@ -373,13 +393,24 @@ func (k *keyer) letter() {
 
 func (k *keyer) finish() {
 	k.letter()
-	if n := len(k.word); n >= 2 && n <= 4 && !strings.Contains(k.word, "?") {
+	if n := len(k.word); n >= 2 && n <= 4 && len(k.signs) >= 4+n && !strings.Contains(k.word, "?") {
 		k.seen[k.word]++
 		if k.seen[k.word] >= 2 && k.seen[k.word] >= k.seen[k.name] {
 			k.name = k.word
 		}
+		if k.word == k.name {
+			k.sent, k.quiet = strings.TrimSpace(k.signs), 0
+		}
 	}
-	k.word = ""
+	k.word, k.signs = "", ""
+}
+
+// forget drops a name that has not come again. Beacons send theirs at least
+// every 30 seconds.
+func (k *keyer) forget() {
+	if k.quiet++; k.quiet > 4*75 {
+		k.name, k.sent, k.seen, k.quiet = "", "", nil, 0
+	}
 }
 
 var morse = map[string]string{".-": "A", "-...": "B", "-.-.": "C", "-..": "D", ".": "E", "..-.": "F", "--.": "G", "....": "H", "..": "I", ".---": "J", "-.-": "K", ".-..": "L", "--": "M", "-.": "N", "---": "O", ".--.": "P", "--.-": "Q", ".-.": "R", "...": "S", "-": "T", "..-": "U", "...-": "V", ".--": "W", "-..-": "X", "-.--": "Y", "--..": "Z",

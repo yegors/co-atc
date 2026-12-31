@@ -12,7 +12,8 @@ export const segments = [
   [1.8, 30, 6, 'HF', 'air', 'HF: oceanic control, shortwave, amateur', 8.891], [30, 87.5, 3, '', 'other', '30 to 87.5 MHz', 50], [87.5, 108, 11, 'FM', 'cast', 'FM broadcast', 98.1],
   [108, 117.975, 9, 'VOR / ILS', 'nav', 'Navigation aids', 112.15], [117.975, 136.5, 24, 'AIRBAND', 'air', 'Aircraft voice', 125], [136.5, 137.1, 6, 'VDL2', 'data', 'Aircraft data link, VDL mode 2', 136.8],
   [137.1, 156, 5, '2 m', 'ham', 'Weather satellites, 2 m amateur', 146.52], [156, 163, 7, 'MARINE / WX', 'other', 'Marine VHF and weather radio', 162.4], [163, 225, 3, 'TV', 'cast', 'VHF television', 174], [225, 400, 9, 'MIL UHF', 'air', 'Military aircraft voice', 243],
-  [400, 960, 7, 'UHF', 'other', '70 cm amateur, handhelds, television, cellular', 446], [960, 1087, 4, 'DME', 'nav', 'DME, TACAN, UAT', 978], [1087, 1093, 7, 'ADS-B', 'data', 'Mode S and ADS-B on 1090 MHz', 1090], [1093, 1215, 2, '', 'nav', 'DME', 1100], [1215, 6000, 6, '1.2 – 6 GHz', 'other', 'GPS, Inmarsat, Wi-Fi and more', 1545],
+  [400, 960, 7, 'UHF', 'other', '70 cm amateur, handhelds, television, cellular', 446], [960, 1087, 4, 'DME', 'nav', 'DME, TACAN, UAT', 978], [1087, 1093, 7, 'ADS-B', 'data', 'Mode S and ADS-B on 1090 MHz', 1090], [1093, 1215, 2, '', 'nav', 'DME', 1100], [1215, 1525, 2, '', 'other', 'GPS L2, radar', 1300],
+  [1525, 1660, 7, 'SATELLITES', 'data', 'Inmarsat, GPS and Iridium', 1545.7], [1660, 6000, 4, '1.7 – 6 GHz', 'other', 'Cellular, Wi-Fi, radar', 2450],
 ];
 const total = segments.reduce((n, s) => n + s[2], 0);
 { let at = 0; for (const s of segments) { s.at = at / total; s.share = s[2] / total; at += s[2]; } }
@@ -34,7 +35,7 @@ function follow() {
 function take(f, buf) { // only the coarse picture of the whole window
   const v = new DataView(buf), all = new Uint8Array(buf, 36 + v.getUint32(32, true), 512), center = v.getFloat64(16, true);
   if (!f.smooth || f.center !== center) f.smooth = Float32Array.from(all);
-  f.center = center; f.rate = v.getFloat64(24, true);
+  f.at = performance.now(); f.center = center; f.rate = v.getFloat64(24, true);
   for (let i = 0; i < 512; i++) f.smooth[i] += (all[i] - f.smooth[i]) * (all[i] > f.smooth[i] ? .6 : .15);
   const base = Uint8Array.from(all).sort()[170];
   f.floor = f.floor === undefined || Math.abs(f.floor - base) > 30 ? base : f.floor + (base - f.floor) * .08;
@@ -89,7 +90,7 @@ function frame(now) {
 function window_(g, b, chosen) {
   const { r, a, e, y, h } = b, c = colorOf(r), f = feeds.get(r.id), w = e - a;
   g.fillStyle = chosen ? '#12201f' : '#0b1417'; g.fillRect(a, y, w, h);
-  if (f?.smooth) {
+  if (f?.smooth && performance.now() - f.at < 2000) { // nothing old is drawn
     let top = 0; for (const v of f.smooth) if (v > top) top = v;
     const want = Math.max(30, (top - f.floor) / 2 + 4), use = r.caps.usable || .9; f.tall = f.tall ? f.tall + (want - f.tall) * .05 : want;
     g.beginPath(); g.moveTo(a, y + h);
@@ -118,6 +119,10 @@ export function marks(name) { for (const b of $('bd-names').children) b.setAttri
 export function start(options) {
   o = options; canvas = $('band-view');
   $('bd-names').append(...segments.map(s => el('button', { type: 'button', 'data-k': s[3], title: `${s[5]}, ${s[0]} to ${s[1]} MHz`, ariaLabel: s[5], style: `left:${s.at * 100}%;width:${s.share * 100}%`, onclick: () => o.band(s) }, s[3])));
+  // Half a name is worse than none; the title still has it.
+  const words = document.createRange(), names = $('bd-names');
+  const tight = () => { for (const b of names.children) { words.selectNodeContents(b); b.classList.toggle('tight', words.getBoundingClientRect().width > b.clientWidth); } };
+  new ResizeObserver(tight).observe(names); document.fonts.addEventListener('loadingdone', tight);
   const pos = e => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }, W = () => canvas.clientWidth;
   const loose = r => !r.auto && !r.reservation && state.status?.adsb.radio !== r.id;
   canvas.onpointerdown = e => {

@@ -57,3 +57,23 @@ func TestStation(t *testing.T) {
 		t.Errorf("pilot %.2f kHz, want 6.75", s.Pilot)
 	}
 }
+
+// A song must not stay when the station is gone.
+func TestStationGone(t *testing.T) {
+	const pi = 0x54a8 + 676*2 + 26*1 + 3
+	var g [][4]uint16
+	text := "Song of the day\r"
+	for i := 0; i < 4; i++ {
+		g = append(g, [4]uint16{pi, 2<<12 | 5<<5 | uint16(i), uint16(text[4*i])<<8 | uint16(text[4*i+1]), uint16(text[4*i+2])<<8 | uint16(text[4*i+3])})
+	}
+	var s Station
+	r := New()
+	r.Process(broadcast(g, 4, .06), func(x Station) { s = x })
+	if s.Text == "" || s.Good < .5 {
+		t.Fatalf("before: %+v", s)
+	}
+	r.Process(broadcast(make([][4]uint16, 1), 6, 9), func(x Station) { s = x })
+	if s.Text != "" || s.Call != "" || s.Good > .2 {
+		t.Errorf("got %+v", s)
+	}
+}

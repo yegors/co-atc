@@ -4,12 +4,17 @@
 import { el } from './util.js';
 
 const terms = {
+  satsnr: ['Strength', 'The strongest 500 Hz of the signal above the noise beside it. Slow signals can be read from about 6 dB, fast ones from about 5 dB.'],
+  satstation: ['Ground station', 'Its number, as it sends it. co-atc does not know the names.'],
+  satshift: ['Frequency shift', 'How far it is from its nominal frequency. The motion of the satellite moves it, and so does the error of the radio’s own clock.'],
+  cn0: ['C/N0', 'Carrier to noise density, the usual measure for navigation signals. 45 and more is strong, 35 normal low in the sky, under 30 hard to use.'],
   lock: ['What a radio does', 'Airband: co-atc sets the centre frequency, so that all airband radios together cover the most channels. ADS-B: tuned to 1090 MHz for aircraft positions. Free: the radio stays wherever you tune it.'],
-  snr: ['SNR', 'Carrier above the noise in the channel filter. 6 dB is barely readable, 10 dB readable with effort, 20 dB and more is clean. Shown with the readability scale used on the air, 1 to 5.'],
+  snr: ['SNR', 'Carrier above the noise in the channel filter, measured by the same code that opens the squelch. The cyan mark is where it opens. 6 dB is barely readable, 10 dB readable with effort, 20 dB and more is clean.'],
+  ghost: ['Copies', 'Strong medium wave stations mix with airband signals in the first amplifier. Every strong carrier then has weaker copies up to about 2 MHz away, on other channels. co-atc recognizes them because they come in equal pairs, and keeps them silent. A high-pass filter ahead of the amplifier prevents them.'],
   squelch: ['Squelch', 'Automatic opens on the AM carrier itself, not on loudness, so it works down to very weak stations. A number opens at that many dB above the noise.'],
   clean: ['Noise reduction', 'Spectral noise reduction for AM. The noise is measured continuously from the sideband phase that carries no voice.'],
   antennas: ['Diversity combining', 'Every radio that has the channel in its window contributes. The signals are aligned in phase and weighted by their SNR (maximum-ratio combining), so the sum is better than the best one alone.'],
-  speaker: ['Transmitters', 'Transmitters differ by some tens to hundreds of hertz from the nominal frequency. Transmissions with the same carrier offset get the same colour. This is a hint, not an identification.'],
+  speaker: ['Transmitters', 'Transmitters differ by some tens to hundreds of hertz from the nominal frequency. The offset tells speakers on a channel apart. A controller is known by a steady offset and by giving orders, an aircraft by its callsign, or by the same transmitter having given it before. A “?” marks what was concluded and not heard.'],
   gain: ['Gain', 'Front-end gain by stage. Too little and weak signals drown in quantisation noise, too much and strong ones clip. Overload protection lowers it on its own when the converter clips.'],
   bandwidth: ['Sample rate', 'Equal to the width of the window. The outer edges are rolled off by the filter and not used.'],
   ppm: ['Clock error', 'Error of the reference oscillator in parts per million. 1 ppm at 120 MHz is 120 Hz.'],
@@ -22,7 +27,7 @@ const terms = {
   rds: ['RDS', 'Radio Data System: 1187.5 bit/s on a 57 kHz subcarrier.'],
   vor: ['VOR', 'The radial is the phase difference between the 30 Hz AM and the 30 Hz FM on the 9960 Hz subcarrier.'],
   waterfall: ['Waterfall', 'Power over frequency, newest on top.'],
-  clipping: ['Clipping', 'Share of samples at the limit of the converter. Anything above zero makes intermodulation products.'],
+  clipping: ['Clipping', 'Share of samples at the limit of the converter. Anything above zero makes intermodulation products. On 1090 MHz a few tenths of a percent, from aircraft close by, do no harm.'],
   missing: ['Missing samples', 'Samples lost between radio and computer, usually on a crowded USB bus.'],
   integrity: ['Integrity', 'NIC: containment radius. NACp: accuracy of the position. SIL: probability that the containment is exceeded. Higher is better.'],
 };

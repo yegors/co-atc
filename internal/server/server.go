@@ -20,6 +20,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/yegors/co-atc/internal/comms"
 	"github.com/yegors/co-atc/internal/core"
 	"github.com/yegors/co-atc/internal/dsp"
 	"github.com/yegors/co-atc/internal/radio"
@@ -54,6 +55,9 @@ func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
 		reply(w, rad.Status(), nil)
 	})
 	mux.HandleFunc("PATCH /api/radios/{id}", s.tune)
+	mux.HandleFunc("DELETE /api/radios/{id}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, struct{}{}, s.app.RemoveRadio(r.PathValue("id")))
+	})
 	mux.HandleFunc("POST /api/radios/{id}/reservation", s.reserve)
 	mux.HandleFunc("DELETE /api/radios/{id}/reservation", func(w http.ResponseWriter, r *http.Request) {
 		who := r.URL.Query().Get("who")
@@ -383,12 +387,22 @@ func (s *Server) meaning(w http.ResponseWriter, r *http.Request) {
 	out := make(chan any, 8)
 	failed := make(chan error, 1)
 	go func() {
-		failed <- s.app.Decode(ctx, q.Get("kind"), uint64(freq), func(v any) {
+		emit := func(v any) {
 			select {
 			case out <- v:
 			default:
 			}
-		})
+		}
+		if q.Get("kind") == "level" {
+			c := radio.ReceiverConfig{Freq: uint64(freq), Mode: dsp.Mode(q.Get("mode")), Squelch: dsp.Auto}
+			c.Width, _ = strconv.ParseFloat(q.Get("width"), 64)
+			if v, err := strconv.ParseFloat(q.Get("squelch"), 64); err == nil {
+				c.Squelch = v
+			}
+			failed <- s.radios.Measure(ctx, q.Get("radio"), c, func(l radio.Level) { emit(l) })
+			return
+		}
+		failed <- s.app.Decode(ctx, q.Get("kind"), q.Get("radio"), uint64(freq), emit)
 	}()
 	for {
 		select {
@@ -505,12 +519,33 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// voice is an open channel and who speaks on it.
+type voice struct {
+	radio.Voice
+	*comms.Speaking
+}
+
+func (s *Server) speaking() []voice {
+	out := []voice{}
+	for _, v := range s.radios.Voices() {
+		who, followed := s.app.Comms.Speaking(v.ID)
+		if followed && who == nil {
+			continue // the button was released; the squelch needs a moment longer
+		}
+		if who != nil && who.Offset != 0 {
+			v.Offset = who.Offset // of this speaker, not an average with the one before
+		}
+		out = append(out, voice{v, who})
+	}
+	return out
+}
+
 func (s *Server) publishStatus() {
 	go func() { // who is speaking, ten times a second
 		some := false
 		for {
 			if s.hub.watched() {
-				v := s.radios.Voices()
+				v := s.speaking()
 				if len(v) > 0 || some {
 					s.hub.publish("voices", v)
 				}

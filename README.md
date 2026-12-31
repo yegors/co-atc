@@ -30,7 +30,7 @@ co-atc drives the radios itself, decodes aircraft positions, voice and data link
 
 Tracks coloured by altitude, data blocks, flight phases, runways in use, take-offs, landings and go-arounds, all worked out from what your antenna receives. Select an aircraft for instruments, vertical profile, nearby traffic and its radio calls. Conflict warnings, predicted paths and a ruler are built in.
 
-The **sequence** lists who is on final, how far behind the one ahead, and who comes next. The **log** beside it keeps every transmission, with replay and optional transcription; aircraft named in a call are linked to the map.
+The **sequence** lists who is on final, how far behind the one ahead, and who comes next. The **log** reads like a chat: every speaker's turn is an entry of its own, with replay and optional transcription, and says whether it was the controller or which aircraft. Whoever transmits right now is marked on the map.
 
 ![Satellite map with the arrival sequence on the right and the transcribed radio log of the arrivals channels](docs/images/sequence.webp)
 
@@ -68,6 +68,10 @@ VDL mode 2 and ACARS: position reports, controller messages (CPDLC), arrival est
 The live 1090 MHz feed with decoded values, reception per aircraft, and any message opened into its pulses, bits and fields.
 
 ![Live Mode S messages, with one message shown as pulses, bits and named fields](docs/images/adsb.webp)
+
+### Satellites
+
+With an L-band antenna on a cheap dongle: controller messages, weather and airline texts sent to aircraft over the oceans through Inmarsat, safety broadcasts to ships, Iridium satellites passing overhead, and how strongly GPS arrives. co-atc finds the signals by itself, shows what it can read with its checksums, and lists the rest as not identified.
 
 ### An API for your own projects
 
@@ -173,7 +177,7 @@ Start with one RTL-SDR and a 1090 MHz antenna for aircraft, and add a second rad
 - An FM band-stop filter helps wherever broadcast stations are strong.
 - With four radios and 130 channels, expect a load of about two processor cores.
 
-co-atc only receives. It contains no code to transmit, and antenna power (bias tee) is always off.
+co-atc only receives. It contains no code to transmit, and antenna power (bias tee) is off unless you turn it on for a radio.
 
 ## How it works
 

@@ -1,40 +1,31 @@
-// Tells voices on a channel apart by how far their transmitters are off
-// frequency. See the explanation `speaker` in tip.js.
+// One colour for each transmitter on a channel. The server tells them apart by
+// how far they are off frequency. See the explanation `speaker` in tip.js.
 import { on, seconds } from './live.js';
 import { said } from './deck.js';
 
 // Colours for voices, checked for colour-blind readers on this background.
 export const colors = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'];
-const OTHER = '#8c999b', near = 24, forget = 2400;
+const OTHER = '#8c999b';
 let cache = null, size = -1;
 
+// The controller is always blue. Everybody else takes the colour that has been
+// out of use the longest, and an aircraft keeps its colour while it is on the channel.
 function build() {
-  const out = new Map(), pool = colors.slice(1), byFreq = Map.groupBy([...said.values()].sort((a, b) => a.id - b.id), t => t.freq);
-  for (const [freq, list] of byFreq) {
-    const voices = [];
-    for (const t of list) {
-      if (!t.offset) continue; // unknown
-      const at = seconds(t.at);
-      let v = voices.filter(o => at - o.at < forget && Math.abs(o.offset - t.offset) < near).sort((a, b) => Math.abs(a.offset - t.offset) - Math.abs(b.offset - t.offset))[0];
-      if (!v) {
-        // A new voice takes a free colour, or that of whoever has been silent longest.
-        const by = pool.map(c => voices.findLast(o => o.own === c)?.at ?? 0), own = pool[by.indexOf(Math.min(...by))];
-        voices.push(v = { freq, n: 0, time: 0, first: at, offset: t.offset, own });
-      }
-      v.offset += (t.offset - v.offset) * .5; v.at = at; v.n++; v.time += t.seconds;
-      out.set(t.id, v);
-    }
-    // Whoever speaks most often in the last while is probably the controller.
-    const now = list.length ? seconds(list[list.length - 1].at) : 0, active = voices.filter(v => now - v.at < 1800);
-    const most = active.reduce((a, b) => b.n > (a?.n || 2) ? b : a, null);
-    for (const v of voices) v.color = v.own;
-    for (const v of active) { v.lead = v === most; if (v.lead) v.color = colors[0]; v.name = v.lead ? 'ATC, probable' : `TX ${String.fromCharCode(64 + Math.min(26, active.filter(o => o !== most).indexOf(v) + 1))}`; }
-    out.set('f' + freq, active);
+  const out = new Map(), used = new Map();
+  for (const t of [...said.values()].sort((a, b) => seconds(a.at) - seconds(b.at))) {
+    if (!t.tx || t.role === 'atc') continue;
+    const id = `${t.freq} ${t.from || 't' + t.tx}`, pool = used.get(t.freq) || used.set(t.freq, new Map(colors.slice(1).map(c => [c, 0]))).get(t.freq);
+    if (!out.has(id)) out.set(id, [...pool].reduce((a, b) => b[1] < a[1] ? b : a)[0]);
+    pool.set(out.get(id), seconds(t.at));
+    out.set(`${t.freq} t${t.tx}`, out.get(id));
   }
   return out;
 }
 const all = () => { if (!cache || size !== said.size) { cache = build(); size = said.size; } return cache; };
-export const speaker = t => all().get(t.id) || { color: OTHER, name: 'TX ?' };
-// match finds who is speaking right now, from the measured offset.
-export function match(freq, offset) { return offset ? (all().get('f' + freq) || []).find(v => Math.abs(v.offset - offset) < near) || null : null; }
+// speaker describes who sent a transmission, finished or not.
+export function speaker(t) {
+  if (t.role === 'atc') return { color: colors[0], name: 'ATC' };
+  const color = t.tx ? all().get(`${t.freq} ${t.from}`) || all().get(`${t.freq} t${t.tx}`) || OTHER : OTHER;
+  return { color, name: t.from_name || (t.tx ? `TX ${t.tx}` : 'Unknown TX') };
+}
 export function start() { on('transmission', () => { cache = null; }); }

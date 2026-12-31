@@ -1,5 +1,6 @@
 // The radar scope: map, airport, aircraft with their data blocks, and the
 // tools that work directly on it.
+import { talking, sure } from './chat.js';
 import { $, store, deg, mmss, pad } from './util.js';
 import { state, on, emit, now, name, choose, phase, passes, emergency, trail } from './live.js';
 import { SlippyMap } from './map.js';
@@ -17,6 +18,7 @@ export function setCfg(change) { Object.assign(cfg, change); store('scope', cfg)
 const MONO = '"B612 Mono", ui-monospace, monospace', SANS = 'B612, system-ui, sans-serif';
 export let map;
 export const follow = { on: false };
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const detail = { path: null, phases: [], mark: null, ring: 0 }; // about the selected aircraft
 export let conflicts = [];
 export const setConflicts = c => { conflicts = c; };
@@ -407,17 +409,19 @@ function selectedTrack(g, m, a, t) {
 }
 
 function blockText(a) {
-  const p = phase(a), lines = [];
+  const p = phase(a), lines = [], tx = talking.get(a.hex);
+  if (tx) lines.push([[`TX ${(tx.freq / 1e6).toFixed(3)}${sure(tx.how) ? '' : ' ?'}`, TX, 1]]);
   const alt = a.on_ground ? 'GND' : a.alt === undefined ? '---' : pad(a.alt / 100, 3);
   const dir = a.on_ground ? 0 : a.vrate > 250 ? 1 : a.vrate < -250 ? -1 : 0;
   const gs = a.gs === undefined ? '' : pad(a.gs, 3);
-  if (cfg.labels === 1) return [[[name(a), '#f2f8f6', 1]], [[alt, '#9fe9bd'], dir, [gs, '#9fe9bd']]];
+  if (cfg.labels === 1) return [...lines, [[name(a), '#f2f8f6', 1]], [[alt, '#9fe9bd'], dir, [gs, '#9fe9bd']]];
   lines.push([[p[0], p[2]], [name(a), '#f2f8f6', 1], [a.type || '', '#93a8a6']]);
   lines.push([[alt, '#9fe9bd'], dir, [gs, '#9fe9bd'], [a.runway || '', '#ffd042']]);
   if (cfg.labels === 3 && !a.on_ground) lines.push([[a.sel_alt === undefined ? '' : 'S' + pad(a.sel_alt / 100, 3), '#5fe3f5'], [a.track === undefined ? '' : 'T' + pad(wrap(a.track - (state.area?.declination || 0)) || 360, 3), '#93a8a6'], [a.ias ? 'I' + pad(a.ias, 3) : a.squawk || '', '#93a8a6']]);
   return lines;
 }
 
+const TX = '#7ce7ff'; // whoever transmits, everywhere on the map
 const CH = 6.62, LINE = 13; // B612 Mono at 11 px
 const width = line => line.reduce((n, s) => n + (typeof s === 'number' ? 9 : s[0] ? s[0].length * CH + 6 : 0), 0) - 6;
 
@@ -431,7 +435,7 @@ function block(g, a, x, y, alpha) {
   // A data block stays where it is until something gets in its way.
   if (!l.pinned && !free(at(l.dx, l.dy))) {
     for (const [dx, dy] of [[20, -h - 12], [20, 12], [-w - 20, -h - 12], [-w - 20, 12], [28, -h / 2], [-w - 28, -h / 2], [34, -h - 34], [-w - 34, -h - 34], [34, 34], [-w - 34, 34]]) if (free(at(dx, dy))) { l.dx = dx; l.dy = dy; break; }
-    if (!free(at(l.dx, l.dy)) && !chosen && !alarm && !hit) return;
+    if (!free(at(l.dx, l.dy)) && !chosen && !alarm && !hit && !talking.has(a.hex)) return;
   }
   const b = at(l.dx, l.dy), edge = hit || alarm ? '#ff5c5c' : chosen ? '#ffffff' : phase(a)[2];
   blocks.push({ box: b, a });
@@ -473,7 +477,7 @@ function traffic(g, m) {
     if (a.lat === undefined) continue;
     const old = t - a.posAt, chosen = a.hex === state.selected;
     if (old > 90 && !chosen && a.phase !== 'landed') continue;
-    if (!chosen && !emergency(a) && !passes(a)) continue;
+    if (!chosen && !emergency(a) && !passes(a) && !talking.has(a.hex)) continue;
     const [x, y] = m.project(...place(a, t));
     if (outside(x, y, m, 60)) continue;
     a.px = [x, y];
@@ -515,6 +519,10 @@ function traffic(g, m) {
     g.save();
     g.translate(x, y);
     if (chosen || alarm) { g.strokeStyle = alarm ? '#ff5c5c' : '#ffffff'; g.lineWidth = 1.500; g.beginPath(); g.arc(0, 0, 18, 0, 7); g.stroke(); }
+    if (talking.has(a.hex)) { // rings that travel outwards, as the waves do
+      g.strokeStyle = TX; g.lineWidth = 2;
+      for (const k of calm ? [.35] : [0, .5]) { const f = calm ? k : (performance.now() / 1400 + k) % 1; g.globalAlpha = 1 - f; g.beginPath(); g.arc(0, 0, 9 + f * 26, 0, 7); g.stroke(); }
+    }
     g.globalAlpha = alpha;
     g.fillStyle = tint(a);
     if (radar) {
@@ -533,7 +541,7 @@ function traffic(g, m) {
     g.restore();
   }
   if (cfg.labels) for (let i = list.length - 1; i >= 0; i--) block(g, ...list[i].slice(0, 3), Math.max(list[i][3], .55));
-  else if (sel?.px) block(g, sel, ...sel.px, 1);
+  else for (const [a, x, y] of list) if (a === sel || talking.has(a.hex)) block(g, a, x, y, 1);
 }
 
 /* ---- ruler ---- */

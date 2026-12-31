@@ -1,9 +1,9 @@
 // The radio strip below the scope: one unit per group of channels, and the
 // log of what was said on them.
-import { $, el, icon, sync, text, mhz, clock, ago } from './util.js';
-import { state, on, emit, choose, name, realNow, seconds } from './live.js';
+import { $, el, icon, sync, text, mhz, ago } from './util.js';
+import { state, on, emit, realNow, seconds } from './live.js';
 import { audio } from './audio.js';
-import { center } from './scope.js';
+import * as chat from './chat.js';
 
 export const said = new Map();
 let open = null, query = '';
@@ -40,7 +40,8 @@ function draw() {
     n.children[0].title = on.length ? 'Listening. Click to mute' : 'Click to listen';
     lamp.className = 'lamp';
     text(what.children[0], g);
-    text(what.children[1], !list.some(r => r.source) ? 'off air' : on.length === 0 ? 'muted' : on.length === list.length ? `${list.length} channels` : `${on.length} of ${list.length} channels`);
+    const who = talking && chat.onChannel.get(talking.id);
+    text(what.children[1], who?.role ? (who.role === 'atc' ? 'ATC speaking' : `${who.from_name || 'Aircraft'} speaking`) : !list.some(r => r.source) ? 'off air' : on.length === 0 ? 'muted' : on.length === list.length ? `${list.length} channels` : `${on.length} of ${list.length} channels`);
     text(freq, recent ? short(recent.freq) : '');
     meter.firstChild.style.width = `${talking ? Math.min(100, snr(talking) * 2.5) : 0}%`;
     text(since, talking ? 'RX' : recent?.last_heard ? ago(realNow() - seconds(recent.last_heard)).replace(' min', 'm').replace(' ', '') : '–');
@@ -81,31 +82,21 @@ function drawPanel() {
   });
 }
 
-const plane = hex => { const a = state.aircraft.get(hex); return el('button', { type: 'button', class: 'plane', disabled: !a, onclick: () => { choose(hex); center(state.aircraft.get(hex)); } }, a ? name(a) : hex.toUpperCase()); };
 function drawLog() {
   if (!open) return;
-  const rows = [...said.values()].filter(r => (r.group || 'Other') === open && (!query || `${r.text || ''} ${r.name} ${mhz(r.freq)}`.toLowerCase().includes(query))).sort((a, b) => b.id - a.id).slice(0, 150);
-  $('log-none').hidden = rows.length > 0;
+  const here = t => (t.group || 'Other') === open, rows = chat.log(r => here(r) && (!query || `${r.text || ''} ${r.name} ${r.from_name || ''} ${r.to_name || ''} ${mhz(r.freq)}`.toLowerCase().includes(query)));
+  const live = query ? [] : chat.nowOn(here);
+  $('log-none').hidden = rows.length + live.length > 0;
   text($('log-none'), query ? 'Nothing matches.' : 'Nobody has spoken yet.');
-  sync($('log'), rows, r => r.id, r => el('li', {}, el('button', { type: 'button', class: 'tool', 'aria-label': 'Play', onclick: () => audio.replay(r.id) }), el('time', {}, clock(r.at)), el('span', { class: 'cf' }, short(r.freq)), el('span', { class: 'bar' }, el('i', { style: `width:${Math.min(100, r.seconds * 8)}%` })), el('small', {}, `${r.seconds.toFixed(1)} s`), el('p')), (n, r) => {
-    const on = audio.clip === r.id, key = `${r.state}|${r.text}|${r.audio}|${on}`;
-    if (n.key === key) return;
-    n.key = key;
-    n.classList.toggle('playing', on);
-    const b = n.firstChild, p = n.lastChild;
-    b.replaceChildren(icon(on ? 'stop' : 'play'));
-    b.disabled = !r.audio;
-    b.title = r.audio ? 'Play' : 'The sound is no longer in memory';
-    p.replaceChildren(...(r.text ? [r.text, ...(r.aircraft || []).map(plane)] : r.state === 'pending' ? ['Transcribing…'] : r.state === 'failed' ? ['Could not transcribe'] : []));
-    p.hidden = !p.childNodes.length;
-  });
+  chat.draw($('log'), rows, { channel: true, live });
 }
 
 export function start() {
   on('pop', who => { if (who !== 'comms' && open) toggle(open); });
   on('receivers receiver listening', () => { draw(); drawPanel(); });
   on('online', async () => { if (!state.online) return; try { for (const t of await (await fetch('/api/transmissions?limit=300')).json()) said.set(t.id, t); drawLog(); } catch { /* later */ } });
-  on('clip', drawLog);
+  on('clip talking', drawLog); on('talking', draw);
+  setInterval(() => { if (open && chat.nowOn(t => t.group === open).length) drawLog(); }, 100);
   on('transmission', t => {
     if (!said.has(t.id) && open !== (t.group || 'Other')) unread[t.group || 'Other'] = (unread[t.group || 'Other'] || 0) + 1;
     said.set(t.id, t);

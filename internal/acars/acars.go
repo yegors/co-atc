@@ -95,6 +95,10 @@ func (r Reader) Read(label, text string, down bool) Meaning {
 		text = text[len(s[0]):]
 	}
 	if label == "MA" {
+		if len(text) > 5 && text[0] == 'T' && strings.IndexByte(text, '|') == len(text)-1 { // a header and no body
+			m.Kind, m.Summary = "private", "Receipt for a compressed message"
+			return m
+		}
 		if open, ok := inflate(strings.ReplaceAll(text, "\n", "")); ok {
 			text, m.Open = open, open
 		} else {

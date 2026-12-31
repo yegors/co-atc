@@ -13,7 +13,7 @@ func TestZoomedSpectrum(t *testing.T) {
 	x := make([]complex64, 20000) // 10 MS/s, 500 Hz per bin
 	x[1200] = 20000               // full scale at +600 kHz
 	s.last = time.Now().Add(-time.Second)
-	s.add(x, 100e6, 10e6)
+	s.add(x, 100e6, 10e6, 1)
 	loudest := func(f Spectrum) float64 {
 		best := 0
 		for i, b := range f.Bins {

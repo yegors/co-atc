@@ -5,10 +5,11 @@ import { state, on, choose } from './live.js';
 import { center } from './scope.js';
 import { fit } from './waterfall.js';
 import { running, covers, title } from './radios.js';
+import { receives, stars as cross } from './satellite.js';
 
 const MONO = '"B612 Mono", ui-monospace, monospace';
 const kinds = { atc: 'ATC', position: 'Position', movement: 'Movement', weather: 'Weather', performance: 'Performance', maintenance: 'Maintenance', company: 'Company', private: 'Encoded', link: 'Link' };
-let bursts = [], rows = [], channels = [], enabled = true, active = false, find = '', only = store('dl-kinds') || [], chosen = null, older = false, wait = 0;
+let link = store('dl-link') || '', bursts = [], rows = [], channels = [], enabled = true, active = false, find = '', only = store('dl-kinds') || [], chosen = null, older = false, wait = 0;
 const heard = new Map(), flash = new Map();
 
 const plane = t => t.hex && (state.aircraft.get(t.hex) || state.aircraft.get(t.hex.toLowerCase()));
@@ -28,14 +29,14 @@ function build() {
   });
 }
 function add(b) {
-  if (bursts.some(x => x.id === b.id)) return;
+  if (link && (b.link === 'sat') !== (link === 'sat') || bursts.some(x => x.id === b.id)) return;
   bursts.unshift(b); if (bursts.length > 1500) bursts.length = 1500;
-  heard.set(b.freq, (heard.get(b.freq) || 0) + 1); flash.set(b.freq, performance.now());
+  if (b.link !== 'sat') heard.set(b.freq, (heard.get(b.freq) || 0) + 1); flash.set(b.freq, performance.now());
   if (active) { build(); draw(); }
 }
 async function load() {
   try {
-    const d = await (await fetch('/api/datalink?limit=800')).json();
+    const d = await (await fetch(`/api/datalink?limit=800&link=${link}`)).json();
     bursts = d.list; channels = d.channels; enabled = d.enabled; older = d.list.length >= 100;
     heard.clear(); for (const c of channels) heard.set(c.freq, c.heard);
     build(); if (active) draw();
@@ -44,7 +45,7 @@ async function load() {
 async function more() {
   const b = bursts[bursts.length - 1];
   if (!b) return;
-  const d = await (await fetch(`/api/datalink?limit=300&before=${b.id}${find ? `&q=${encodeURIComponent(find)}` : ''}`)).json();
+  const d = await (await fetch(`/api/datalink?limit=300&link=${link}&before=${b.id}${find ? `&q=${encodeURIComponent(find)}` : ''}`)).json();
   older = d.list.length === 300; bursts.push(...d.list.filter(x => !bursts.some(y => y.id === x.id))); build(); draw();
 }
 const reached = c => state.radios.some(r => running(r) && covers(r, c.freq, 14000));
@@ -53,7 +54,7 @@ function shown() {
   return rows.filter(({ t }) => (t.kind === 'text' || only.includes('link')) && (!only.length || only.includes(kind(t))) && (!find || `${flight(t)} ${t.reg} ${t.flight} ${t.hex} ${t.label} ${words(t)} ${t.full || t.text}`.toLowerCase().includes(find)));
 }
 function draw() {
-  const list = shown().slice(0, 400), reach = channels.some(reached);
+  const list = shown().slice(0, 400), reach = channels.some(reached) || state.radios.some(r => running(r) && receives(r));
   sync($('dl-list'), list, r => r.k, r => { const n = el('li', { tabIndex: -1 }, ...['time', 'b', 'span', 'span', 'span', 'span', 'p', 'span', 'span'].map(t => el(t))); n.onclick = () => pick(n.row); return n; }, (n, r) => {
     n.row = r;
     const { t, b } = r, key = `${t.group} ${r.bursts.length} ${chosen === r.k} ${flight(t)}`;
@@ -64,7 +65,7 @@ function draw() {
     n.children[3].title = t.down ? 'Downlink: from the aircraft' : 'Uplink: to the aircraft';
   });
   $('dl-none').hidden = list.length > 0;
-  text($('dl-none'), find || only.length ? 'Nothing matches.' : !enabled ? 'Decoding is switched off.' : !reach ? 'No radio covers 136.650 to 136.975 MHz at the moment.' : 'No messages yet.');
+  text($('dl-none'), find || only.length ? 'Nothing matches.' : !enabled ? 'Decoding is switched off.' : !reach ? 'No radio covers 136.650 to 136.975 MHz or the satellites at the moment.' : 'No messages yet.');
   $('dl-more').hidden = !older;
   for (const b of $('dl-kinds').children) b.setAttribute('aria-pressed', b.dataset.k ? only.includes(b.dataset.k) : !only.length);
   const texts = rows.filter(r => r.t.kind === 'text').length;
@@ -96,9 +97,9 @@ function panel() {
     ...(m?.open ? [el('h3', {}, 'Decompressed'), el('pre', {}, m.open)] : []),
     el('h3', {}, 'Transmission'),
     el('div', { class: 'rf' }, b.symbols?.length ? el('canvas', { id: 'dl-stars', 'data-term': 'symbols' }) : null, el('dl', { class: 'kv2' },
-      row('Received', `${utc(b.time)}Z`), row('Frequency', `${mhz(b.freq)} MHz`), row('SNR', `${b.snr.toFixed(1)} dB`), row('Carrier error', `${b.offset > 0 ? '+' : '−'}${Math.abs(b.offset)} Hz`), row('Burst', `${b.length.toFixed(1)} ms`), row('Corrected', `${b.fixed} octets`), row('Symbol error', `${(b.error * 100).toFixed(1)}%`),
-      row('Radio', title(state.radios.find(x => x.id === b.radio) || { name: b.radio })), t.label ? row('ACARS label', t.label) : null, t.number ? row('Message no.', `${t.number}${t.parts > 1 ? `, ${t.parts} blocks` : ''}`) : null, t.hex ? row('ICAO address', t.hex) : null, row(t.down ? 'Ground station' : 'From station', String((t.down ? t.to : t.from)?.id?.toString(16).toUpperCase().padStart(6, '0') || '–'))))].filter(Boolean));
-  if (b.symbols?.length) requestAnimationFrame(() => stars(b.symbols));
+      row('Received', `${utc(b.time)}Z`), row('Frequency', `${mhz(b.freq)} MHz`), row('SNR', `${b.snr.toFixed(1)} dB`), row('Carrier error', `${b.offset > 0 ? '+' : '−'}${Math.abs(b.offset)} Hz`), b.link === 'sat' ? row('Way', 'Through an Inmarsat satellite') : row('Burst', `${b.length.toFixed(1)} ms`), b.link === 'sat' ? null : row('Corrected', `${b.fixed} octets`), row('Symbol error', `${(b.error * 100).toFixed(1)}%`),
+      row('Radio', title(state.radios.find(x => x.id === b.radio) || { name: b.radio })), t.label ? row('ACARS label', t.label) : null, t.number ? row('Message no.', `${t.number}${t.parts > 1 ? `, ${t.parts} blocks` : ''}`) : null, t.hex ? row('ICAO address', t.hex) : null, row(t.down ? 'Ground station' : 'From station', String((t.down ? t.to : t.from)?.id?.toString(16).toUpperCase().padStart(b.link === 'sat' ? 2 : 6, '0') || '–'))))].filter(Boolean));
+  if (b.symbols?.length) requestAnimationFrame(() => b.link === 'sat' ? cross(b.symbols, 'dl-stars') : stars(b.symbols));
 }
 function stars(p) {
   const c = $('dl-stars'); if (!c) return;
@@ -135,6 +136,7 @@ export function start() {
   $('dl-on').onchange = e => api('PATCH', '/settings/datalink', { enabled: e.target.checked }).then(load);
   $('dl-find').oninput = e => { find = e.target.value.trim().toLowerCase(); clearTimeout(wait); wait = setTimeout(draw, 80); };
   $('dl-more').onclick = more;
+  $('dl-link').value = link; $('dl-link').onchange = e => { link = e.target.value; store('dl-link', link); chosen = null; load(); };
   $('dl-kinds').append(...[['', 'All'], ...Object.entries(kinds)].map(([k, t]) => el('button', { type: 'button', 'data-k': k, onclick: () => { only = !k ? [] : only.includes(k) ? only.filter(x => x !== k) : [...only, k]; store('dl-kinds', only); draw(); } }, t)));
   on('radios', () => active && draw());
   requestAnimationFrame(frame);

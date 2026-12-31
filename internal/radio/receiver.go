@@ -32,6 +32,7 @@ type Audio struct {
 	Receiver int
 	Open     bool
 	PCM      []int16
+	Marks    []dsp.Mark // the carrier during each millisecond (AM)
 }
 
 // Speech returns the sound at dsp.AudioRate whatever the mode.
@@ -54,6 +55,7 @@ const AudioFrame = dsp.AudioRate / 50
 type sound interface {
 	SetNoise(perHz float64)
 	Levels() (signal, noise float64, open bool)
+	SNR() (snr, need float64, ok bool)
 	Process(z []complex64, sec float64, out []float32) ([]float32, bool)
 }
 
@@ -88,10 +90,15 @@ func manual(c ReceiverConfig) float64 {
 	return c.Squelch
 }
 
+// steady tells of transmitters whose carrier is not a fault when nobody speaks:
+// broadcasts, and beacons, which send no more than their name in Morse.
+func steady(c ReceiverConfig) bool { return c.NoLog || c.Freq >= 108e6 && c.Freq < 118e6 }
+
 func newSound(c ReceiverConfig) sound {
 	if c.Mode == dsp.AM {
 		v := dsp.NewAMVoice(c.Width, c.Squelch)
 		v.Clean.Amount = amounts[c.Clean]
+		v.Steady = steady(c)
 		return v
 	}
 	p := &plain{Voice: dsp.NewVoice(c.Mode, c.Width, manual(c))}
@@ -112,6 +119,7 @@ type helper struct {
 	feed   dsp.Feed
 	noise  dsp.NoiseMeter
 	soft   dsp.Soft
+	copy   suspect
 	freq   float64
 	remove func()
 }
@@ -130,11 +138,13 @@ type Receiver struct {
 	voice  sound
 	help   []*helper
 	noise  dsp.NoiseMeter
+	copy   suspect
 	radio  *Radio // current source
 	tap    *bandTap
 	detach func()
 
 	pcm      []float32
+	marks    []dsp.Mark
 	age      int // milliseconds since it was attached
 	anyOpen  bool
 	wasOpen  bool
@@ -150,9 +160,10 @@ type ReceiverStatus struct {
 	ReceiverConfig
 	Source    string     `json:"source"` // radio in use; empty = off air
 	Open      bool       `json:"open"`
-	Signal    float64    `json:"signal"` // dBFS
-	Noise     float64    `json:"noise"`  // dBFS
-	Offset    float64    `json:"offset"` // hertz, measured carrier error (AM)
+	Signal    float64    `json:"signal"`          // dBFS
+	Noise     float64    `json:"noise"`           // dBFS
+	Offset    float64    `json:"offset"`          // hertz, measured carrier error (AM)
+	Ghost     float64    `json:"ghost,omitempty"` // hertz: what is here is a copy of the carrier there, made in the receiver, and not a transmission
 	Antennas  []Antenna  `json:"antennas,omitempty"`
 	LastHeard *time.Time `json:"last_heard,omitempty"`
 }
@@ -191,13 +202,17 @@ func (rx *Receiver) retune(c ReceiverConfig) bool {
 		case *dsp.AMVoice:
 			v.Squelch = c.Squelch
 			v.Clean.Amount = amounts[c.Clean]
+			v.Steady = steady(c)
 		case *plain:
 			v.Squelch = manual(c)
 		}
 	}
 	if c.Freq != old.Freq {
 		tap.freq = float64(c.Freq)
-		rx.noise = dsp.NoiseMeter{}
+		rx.noise, rx.copy = dsp.NoiseMeter{}, suspect{}
+		if v, ok := rx.voice.(*dsp.AMVoice); ok {
+			v.Deaf = false
+		}
 		rx.age = max(0, min(rx.age, settling-110)) // until the noise is measured again
 	}
 	return true
@@ -215,7 +230,7 @@ func (rx *Receiver) attach(r *Radio) {
 	help := rx.help
 	rx.help = nil
 	rx.voice = newSound(rx.cfg)
-	rx.noise = dsp.NoiseMeter{}
+	rx.noise, rx.copy = dsp.NoiseMeter{}, suspect{}
 	rx.age = 0
 	rx.tap = nil
 	if rx.cfg.Temp { // someone is turning the dial and wants to hear it now
@@ -253,6 +268,16 @@ func (rx *Receiver) attach(r *Radio) {
 			rx.mu.Unlock()
 		},
 	}
+	if cfg.Mode == dsp.AM {
+		tap.speech = true
+		tap.copy = func(of verdict) {
+			rx.mu.Lock()
+			if v, ok := rx.voice.(*dsp.AMVoice); ok {
+				v.Deaf = rx.copy.hear(of) != 0
+			}
+			rx.mu.Unlock()
+		}
+	}
 	d := r.addBand(tap)
 	rx.mu.Lock()
 	rx.detach, rx.tap = d, tap
@@ -289,13 +314,17 @@ func (rx *Receiver) support(radios []*Radio) {
 			continue
 		}
 		h := &helper{radio: r, det: dsp.NewDetector(width), freq: freq}
-		h.remove = r.addBand(&bandTap{freq: freq, rate: dsp.AudioRate, pass: min(width*1.7, dsp.AudioRate*.9),
+		h.remove = r.addBand(&bandTap{freq: freq, rate: dsp.AudioRate, pass: min(width*1.7, dsp.AudioRate*.9), speech: true,
 			fn: func(z []complex64) {
 				h.det.Process(z, &h.soft)
+				if h.copy.of != 0 {
+					h.soft = dsp.Soft{Power: 1}
+				}
 				rx.mu.Lock()
 				h.feed.Write(&h.soft, r.at.Sub(epoch).Seconds()-float64(dsp.DetectorDelay)/dsp.AudioRate)
 				rx.mu.Unlock()
 			},
+			copy: func(of verdict) { h.copy.hear(of) },
 			frame: func(x []complex64, rate int, offset float64) {
 				if n, ok := h.noise.Add(x, rate, offset); ok {
 					h.det.SetNoise(n)
@@ -324,6 +353,10 @@ func (rx *Receiver) samples(z []complex64, at time.Time) {
 	var open bool
 	had := len(rx.pcm)
 	rx.pcm, open = rx.voice.Process(z, at.Sub(epoch).Seconds(), rx.pcm)
+	am, _ := rx.voice.(*dsp.AMVoice)
+	if am != nil && len(rx.pcm) > had {
+		rx.marks = append(rx.marks, am.Marks...)
+	}
 	if rx.age < settling { // the noise level is not known yet
 		rx.age++
 		open = false
@@ -341,6 +374,9 @@ func (rx *Receiver) samples(z []complex64, at time.Time) {
 		for i, v := range rx.pcm[:frame] {
 			a.PCM[i] = int16(math.Round(float64(v) * 32000))
 		}
+		if am != nil && len(rx.marks) >= 20 {
+			a.Marks = slices.Clone(rx.marks[:20])
+		}
 		for ch := range rx.subs {
 			select {
 			case ch <- a:
@@ -356,6 +392,7 @@ func (rx *Receiver) samples(z []complex64, at time.Time) {
 		rx.loud = max(rx.loud, math.Sqrt(e/float64(frame)))
 	}
 	rx.pcm = append(rx.pcm[:0], rx.pcm[frame:]...)
+	rx.marks = append(rx.marks[:0], rx.marks[min(20, len(rx.marks)):]...)
 	if rx.anyOpen {
 		rx.lastOpen = time.Now()
 	}
@@ -429,7 +466,7 @@ func (rx *Receiver) Status() ReceiverStatus {
 		s.Source = rx.radio.ID
 		s.Signal, s.Noise, _ = rx.voice.Levels()
 		if v, ok := rx.voice.(*dsp.AMVoice); ok {
-			s.Offset = math.Round(v.Offset())
+			s.Offset, s.Ghost = math.Round(v.Offset()), math.Round(rx.copy.of/1e3)*1e3
 			bw := 10 * math.Log10(dsp.AM.Width(rx.cfg.Width))
 			add := func(id string, cn0 float64, i int) {
 				a := Antenna{Radio: id, SNR: math.Round(max(0, cn0-bw)*10) / 10}

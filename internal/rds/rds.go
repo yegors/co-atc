@@ -276,9 +276,18 @@ func (r *Reader) bit(b byte) {
 	r.take(r.want, good)
 	r.want = (r.want + 1) % 4
 	if r.okRun < .15 {
-		r.synced = false
+		r.lose()
+		return
 	}
 	r.s.Good = math.Max(0, r.okRun)
+}
+
+// lose forgets the station when its data stops: what was read before says
+// nothing about what is on the air now.
+func (r *Reader) lose() {
+	r.synced, r.want, r.ab, r.pi = false, 0, -1, map[uint16]int{}
+	r.name, r.text, r.nameOK, r.have = [8]byte{}, [64]byte{}, [4]bool{}, [4]bool{}
+	r.s.PI, r.s.Call, r.s.Name, r.s.Text, r.s.Genre, r.s.Traffic, r.s.Good = 0, "", "", "", "", false, 0
 }
 
 func (r *Reader) take(p int, good bool) {

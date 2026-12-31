@@ -5,7 +5,7 @@ import { state, on, realNow, seconds } from './live.js';
 import { audio } from './audio.js';
 import { said } from './deck.js';
 import { onAir, lastHeard } from './airband.js';
-import { match, speaker } from './speakers.js';
+import { speaker } from './speakers.js';
 import * as receiver from './receiver.js';
 import { stations } from './meaning.js';
 import { bandAt } from './waterfall.js';
@@ -16,10 +16,10 @@ const trace = [], STEP = 50, WIDE = 3; // one bar for each step of time
 
 // monitored lists everything that is heard: saved channels and frequencies.
 function monitored() {
-  const free = receiver.sounds().map(x => ({ ...x, name: stations.get(x.freq) || receiver.places().find(p => Math.abs(p[0] - x.freq) < 1000)?.[1] || (x.mode === 'wfm' ? 'FM station' : bandAt(x.freq) || x.mode.toUpperCase()), free: true, live: !!x.source, note: x.source ? x.pinned ? 'held' : x.mode.toUpperCase() : 'no radio' }));
+  const free = receiver.sounds().map(x => ({ ...x, name: stations.get(x.freq) || receiver.placeAt(x.freq)?.[1] || (x.mode === 'wfm' ? 'FM station' : bandAt(x.freq) || x.mode.toUpperCase()), free: true, live: !!x.source, note: x.source ? x.pinned ? 'held' : x.mode.toUpperCase() : 'no radio' }));
   return [...state.receivers.filter(r => !r.temp && audio.listening.has(r.id)).map(r => {
-    const s = onAir(r.id), who = s && match(r.freq, s.offset), t = lastHeard(r);
-    return { id: r.id, freq: r.freq, name: r.name, source: r.source, live: !!s, since: s?.since, color: who?.color, note: s ? who?.name || 'New TX' : !r.source ? 'no radio' : t ? ago(realNow() - t) : '–' };
+    const s = onAir(r.id), who = s?.who?.role || s?.who?.tx ? speaker({ ...s.who, freq: r.freq }) : null, t = lastHeard(r);
+    return { id: r.id, freq: r.freq, name: r.name, source: r.source, live: !!s, since: s?.since, color: who?.color, note: s ? who?.name || 'RX' : !r.source ? 'no radio' : t ? ago(realNow() - t) : '–' };
   }), ...free].sort((a, b) => a.freq - b.freq);
 }
 const held = r => audio.solo && audio.solo !== r.id;
@@ -29,7 +29,7 @@ function playing(list) {
   if (clip) return [`${mhz(clip.freq)} ${clip.name}`, `Replay of ${new Date(clip.at).toISOString().slice(11, 19)}Z, ${speaker(clip).name}`, speaker(clip).color, 'live'];
   const open = list.filter(r => r.live && !held(r)), voices = open.filter(r => !r.free).sort((a, b) => b.since - a.since), r = voices[0] || open.find(x => x.dial) || open[0];
   if (r) return [`${mhz(r.freq)} ${r.name}`, `${r.free ? 'Playing' : `${r.note}, ${Math.max(0, realNow() - r.since).toFixed(0)} s`}${open.length > 1 ? `, ${open.length - 1} more` : ''}`, r.color || (r.free ? 'var(--dial)' : 'var(--go)'), 'live'];
-  if (!list.length) return ['Nothing monitored', 'Press Monitor on a channel to hear it', 'var(--edge)', ''];
+  if (!list.length) return ['Nothing monitored', 'Press Monitor to listen', 'var(--edge)', ''];
   const last = [...said.values()].filter(t => list.some(r => r.id === t.receiver)).reduce((a, b) => a && a.id > b.id ? a : b, null);
   return ['No one is speaking', last ? `Last: ${last.name}, ${ago(realNow() - seconds(last.at) - last.seconds)} ago` : 'Waiting for the first call', 'var(--edge)', ''];
 }

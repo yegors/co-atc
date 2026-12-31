@@ -31,7 +31,8 @@ type Config struct {
 	Antenna string         `json:"antenna"`  // what is connected; shown to users
 	TCPPort int            `json:"tcp_port"` // rtl_tcp compatible server, 0 = off
 	VFO     *VFO           `json:"vfo,omitempty"`
-	Auto    bool           `json:"auto"` // locked to the airband: co-atc chooses the frequency within it
+	BiasTee bool           `json:"bias_tee"` // power on the antenna line, for an amplifier up there
+	Auto    bool           `json:"auto"`     // locked to the airband: co-atc chooses the frequency within it
 }
 
 // VFO is how a radio was last used for listening. Each radio remembers its
@@ -46,19 +47,20 @@ type VFO struct {
 
 // Health describes how the radio is doing right now.
 type Health struct {
-	State       string    `json:"state"` // off, missing, starting, running, error
-	Error       string    `json:"error,omitempty"`
-	Since       time.Time `json:"since"`
-	ActualRate  float64   `json:"actual_rate"`
-	LostSamples uint64    `json:"lost_samples"`    // dropped inside this computer
-	Missing     float64   `json:"missing"`         // fraction the radio never delivered, last 10 s
-	Skipped     uint64    `json:"skipped_samples"` // never delivered by the radio, found by timing
-	Overruns    int       `json:"overruns"`        // per second, counted by the radio: USB fetched its samples too late
-	Restarts    int       `json:"restarts"`
-	Level       float64   `json:"level"`    // dBFS
-	Clipping    float64   `json:"clipping"` // fraction of samples at full scale
-	Load        float64   `json:"load"`     // fraction of one CPU core
-	GainCut     int       `json:"gain_cut"` // percent of the gain held back because signals were too strong
+	State       string      `json:"state"` // off, missing, starting, running, error
+	Error       string      `json:"error,omitempty"`
+	Since       time.Time   `json:"since"`
+	ActualRate  float64     `json:"actual_rate"`
+	LostSamples uint64      `json:"lost_samples"`    // dropped inside this computer
+	Missing     float64     `json:"missing"`         // fraction the radio never delivered, last 10 s
+	Skipped     uint64      `json:"skipped_samples"` // never delivered by the radio, found by timing
+	Overruns    int         `json:"overruns"`        // per second, counted by the radio: USB fetched its samples too late
+	Restarts    int         `json:"restarts"`
+	Level       float64     `json:"level"`                // dBFS
+	Clipping    float64     `json:"clipping"`             // fraction of samples at full scale
+	Load        float64     `json:"load"`                 // fraction of one CPU core
+	Broadcasts  []Broadcast `json:"broadcasts,omitempty"` // stations on medium wave that get into everything
+	GainCut     int         `json:"gain_cut"`             // percent of the gain held back because signals were too strong
 }
 
 // Radio owns one SDR.
@@ -76,7 +78,10 @@ type Radio struct {
 	health              Health
 	restart             context.CancelFunc // ends the current stream so settings apply
 	hold                Reservation
-	saved               *Config // what to return to when the reservation ends
+	saved               *Config         // what to return to when the reservation ends
+	connected           bool            // seen on USB when last looked
+	life                context.Context // ends when the radio is removed
+	end                 context.CancelFunc
 
 	list   []*bandTap // scratch of serve
 	taps   sync.Mutex // guards consumers; held while a block is processed
@@ -85,6 +90,9 @@ type Radio struct {
 	viewer *spectrum
 	center uint64
 	rate   uint32
+	skew   float64 // how much further out signals appear than they are, from the clock error
+	mix    ghosts
+	leak   broadcasts
 	clock  clock
 	at     time.Time // when the first sample now being handed out was taken
 
@@ -107,15 +115,17 @@ type rawTap struct {
 
 // bandTap receives one narrow band, cut from the wide stream.
 type bandTap struct {
-	freq  float64
-	rate  int
-	pass  float64
-	fn    func(iq []complex64)
-	gap   func(lost, ago int, why string)
-	frame func(x []complex64, rate int, offset float64) // optional look at the full FFT
-	slice *dsp.Slice
-	seen  uint32 // input rate the slice was built for
-	on    bool   // inside the window
+	freq   float64
+	rate   int
+	pass   float64
+	fn     func(iq []complex64)
+	gap    func(lost, ago int, why string)
+	frame  func(x []complex64, rate int, offset float64) // optional look at the full FFT
+	copy   func(v verdict)                               // ten times a second: is this a copy of something else
+	speech bool                                          // free it from broadcast stations
+	slice  *dsp.Slice
+	seen   uint32 // input rate the slice was built for
+	on     bool   // inside the window
 }
 
 func newRadio(info sdr.Info, cfg Config, log *slog.Logger) *Radio {
@@ -196,6 +206,7 @@ func (r *Radio) stream(ctx context.Context) error {
 		r.mu.Lock()
 		r.dev = nil
 		r.mu.Unlock()
+		_ = dev.SetBiasTee(false) // the chip would keep it on
 		dev.Close()
 	}()
 
@@ -214,6 +225,11 @@ func (r *Radio) stream(ctx context.Context) error {
 			err = dev.SetGain(g.Name, cfg.Gains[g.Name]) // in full: overload is measured anew
 		}
 	}
+	if err == nil && cfg.BiasTee && r.caps.BiasTee { // drivers start with it off
+		if err = dev.SetBiasTee(true); err == nil {
+			r.log.Info("antenna power", "on", true)
+		}
+	}
 	r.mu.Unlock()
 	if err != nil {
 		return err
@@ -223,7 +239,8 @@ func (r *Radio) stream(ctx context.Context) error {
 		return err
 	}
 	r.taps.Lock()
-	r.center, r.rate, r.clock = cfg.Freq, cfg.Rate, clock{}
+	r.center, r.rate, r.clock, r.skew, r.mix = cfg.Freq, cfg.Rate, clock{}, cfg.skew(), ghosts{}
+	r.leak = newBroadcasts()
 	r.gap(0, 0, "the radio was restarted")
 	r.taps.Unlock()
 
@@ -278,9 +295,13 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Tim
 	hop := time.Second / 1000 // a transform's news is its second half
 	done := began.Add(-time.Duration(bank.Pending()) * time.Second / time.Duration(r.rate))
 	bank.Process(iq, func(x []complex64, seq int) {
-		r.viewer.add(x, r.center, r.rate)
+		r.viewer.add(x, r.center, r.rate, r.skew)
 		r.at, done = done, done.Add(hop)
+		r.leak.process(x, seq)
 		r.serve(x, seq)
+		if seq&3 == 0 {
+			r.judge(x)
+		}
 	})
 }
 
@@ -312,8 +333,32 @@ func (r *Radio) serve(x []complex64, seq int) {
 	wait.Wait()
 }
 
+// judge tells every band that wants to know whether it holds a copy of a
+// stronger signal.
+func (r *Radio) judge(x []complex64) {
+	some := false
+	for t := range r.bands {
+		some = some || t.copy != nil
+	}
+	if !some || !r.mix.add(x) {
+		return
+	}
+	r.mix.find()
+	r.leak.look(&r.mix, int(r.rate))
+	for t := range r.bands {
+		if t.copy == nil || !t.on {
+			continue
+		}
+		v := r.mix.source((t.freq - float64(r.center)) * r.skew)
+		if v.of != 0 {
+			v.of = float64(r.center) + v.of/r.skew
+		}
+		t.copy(v)
+	}
+}
+
 func (r *Radio) band(t *bandTap, x []complex64, seq int) {
-	offset := t.freq - float64(r.center)
+	offset := (t.freq - float64(r.center)) * r.skew
 	was := t.on
 	t.on = math.Abs(offset)+t.pass/2 < float64(r.rate)/2
 	if was && !t.on && t.gap != nil {
@@ -334,7 +379,13 @@ func (r *Radio) band(t *bandTap, x []complex64, seq int) {
 	if t.frame != nil && seq&3 == 0 {
 		t.frame(x, int(r.rate), offset)
 	}
-	t.fn(t.slice.Take(x, seq))
+	z := t.slice.Take(x, seq)
+	if t.speech && r.leak.active && len(z) == leakLen {
+		for i, g := range r.leak.gain {
+			z[i] *= complex(g, 0)
+		}
+	}
+	t.fn(z)
 }
 
 // gap tells every consumer about missing samples. The caller holds r.taps.
@@ -377,6 +428,7 @@ func (r *Radio) publishStats(el time.Duration) {
 		h.Clipping = float64(s.clipped) / float64(s.measured)
 	}
 	h.Load = s.busy.Seconds() / el.Seconds()
+	h.Broadcasts = r.leak.list(r.skew)
 	dev := r.dev
 	r.mu.Unlock()
 	if d, ok := dev.(sdr.Overruns); ok {
@@ -457,6 +509,7 @@ type Change struct {
 	Antenna *string        `json:"antenna"`
 	TCPPort *int           `json:"tcp_port"`
 	VFO     *VFO           `json:"vfo"`
+	BiasTee *bool          `json:"bias_tee"`
 	Auto    *bool          `json:"auto"`
 	Who     string         `json:"who"` // must match the reservation, if any
 }
@@ -464,7 +517,7 @@ type Change struct {
 func (r *Radio) apply(c Change) (Config, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil
+	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil || c.BiasTee != nil
 	if touches && r.hold.active() && r.hold.Who != c.Who {
 		return r.cfg, &ReservedError{r.hold}
 	}
@@ -484,6 +537,12 @@ func (r *Radio) apply(c Change) (Config, error) {
 	}
 	if c.Auto != nil {
 		next.Auto = *c.Auto
+	}
+	if c.BiasTee != nil {
+		if *c.BiasTee && len(r.caps.Rates) > 0 && !r.caps.BiasTee {
+			return r.cfg, errors.New("this radio cannot power an antenna")
+		}
+		next.BiasTee = *c.BiasTee
 	}
 	if c.PPM != nil {
 		if !(math.Abs(*c.PPM) <= 200) {
@@ -543,10 +602,30 @@ func (r *Radio) adopt(next Config) error {
 	if r.dev == nil {
 		return nil
 	}
-	for name, v := range next.Gains {
-		if old.Gains[name] != v {
-			if err := r.dev.SetGain(name, r.trimmed(name, v)); err != nil {
-				return err
+	if !maps.Equal(next.Gains, old.Gains) {
+		if r.cut > 0 { // the overload belonged to the old gain: measure it anew
+			r.cut, r.quiet, r.cutWait, r.health.GainCut = 0, 0, 0, 0
+			old.Gains = nil
+		}
+		for name, v := range next.Gains {
+			if was, ok := old.Gains[name]; !ok || was != v {
+				if err := r.dev.SetGain(name, v); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if next.BiasTee != old.BiasTee {
+		if err := r.dev.SetBiasTee(next.BiasTee); err != nil {
+			return err
+		}
+		r.log.Info("antenna power", "on", next.BiasTee)
+		if !next.BiasTee && r.cut > 0 { // the overload was the amplifier's: measure it anew
+			r.cut, r.quiet, r.cutWait, r.health.GainCut = 0, 0, 0, 0
+			for name, v := range next.Gains {
+				if err := r.dev.SetGain(name, v); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -555,7 +634,7 @@ func (r *Radio) adopt(next Config) error {
 			return err
 		}
 		r.taps.Lock()
-		r.center = next.Freq
+		r.center, r.skew, r.mix.count = next.Freq, next.skew(), 0
 		for t := range r.raw {
 			if t.gap != nil {
 				t.gap(0, 0, "the radio was retuned")
@@ -577,6 +656,10 @@ func (r *Radio) Covers(freq, width float64) bool {
 func (c Config) hardwareFreq() uint64 {
 	return uint64(math.Round(float64(c.Freq) * (1 + c.PPM/1e6)))
 }
+
+// skew is the same error in the sample rate: a slow clock spreads the window,
+// so that a signal appears further from the centre than it is.
+func (c Config) skew() float64 { return 1 + c.PPM/1e6 }
 
 func (c Config) covers(freq, width, usable float64) bool {
 	return math.Abs(freq-float64(c.Freq))+width/2 <= float64(c.Rate)/2*usable
@@ -616,16 +699,22 @@ func (e *ReservedError) Error() string {
 type Status struct {
 	sdr.Info
 	Config
+	Connected   bool         `json:"connected"`
 	Caps        sdr.Caps     `json:"caps"`
 	Health      Health       `json:"health"`
 	Reservation *Reservation `json:"reservation,omitempty"`
+	// What the gains are set to at this moment. Overload protection may hold some back.
+	GainsNow map[string]int `json:"gains_now"`
 }
 
 func (r *Radio) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := Status{Info: r.info, Config: r.cfg, Caps: r.caps, Health: r.health}
-	s.Gains = maps.Clone(r.cfg.Gains)
+	s := Status{Info: r.info, Config: r.cfg, Connected: r.connected || r.health.State == "running", Caps: r.caps, Health: r.health}
+	s.Gains, s.GainsNow = maps.Clone(r.cfg.Gains), map[string]int{}
+	for name, v := range r.cfg.Gains {
+		s.GainsNow[name] = r.trimmed(name, v)
+	}
 	if r.hold.active() {
 		h := r.hold
 		s.Reservation = &h
