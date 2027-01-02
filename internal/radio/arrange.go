@@ -39,6 +39,7 @@ const (
 	curious = 0.8              // for a chance to compare radios
 	patient = 40               // seconds a move waits for a conversation to end
 	calm    = 3                // seconds the wish for a move must last
+	lull    = 10 * time.Second // between searches while nothing is missed
 	dwell   = 10 * time.Minute // between moves that are only improvements
 	airband = 118e6            // for people who have no channels yet
 )
@@ -134,6 +135,19 @@ func arrange(slots []slot, wants []Want) []slot {
 		}
 	}
 	return best
+}
+
+// missed is a fingerprint of what no radio hears.
+func missed(slots []slot, wants []Want) uint64 {
+	h := uint64(14695981039346656037)
+	for _, w := range wants {
+		if !slices.ContainsFunc(slots, func(s slot) bool {
+			return math.Abs(w.Freq-s.center)+w.Width/2 <= s.reach && (w.Radio == "" || w.Radio == s.id)
+		}) {
+			h = (h ^ uint64(w.Freq)) * 1099511628211
+		}
+	}
+	return h
 }
 
 // situation is a fingerprint of all that decides where the radios belong.
@@ -237,14 +251,19 @@ func (m *Manager) arrange() {
 		}
 	}
 	if team != m.team { // a radio came or went, so everything is open again
-		m.team, m.movedAt = team, time.Time{}
+		m.team, m.movedAt, m.lookedAt = team, time.Time{}, time.Time{}
 	}
 	// Trying every window is a lot of work, and mostly nothing has changed.
-	now := situation(slots, wants)
+	// Only something nobody hears is worth looking at once.
+	now, unheard := situation(slots, wants), missed(slots, wants)
 	if now == m.settled {
 		m.moveKey = ""
 		return
 	}
+	if m.moveKey == "" && unheard == m.unheard && time.Since(m.lookedAt) < lull {
+		return
+	}
+	m.lookedAt, m.unheard = time.Now(), unheard
 	next := arrange(slots, wants)
 	moves := worth(next, wants) - worth(slots, wants)
 	key := ""
@@ -265,6 +284,7 @@ func (m *Manager) arrange() {
 	m.moveAge++
 	urgent := moves >= 9*heard // something wanted cannot be heard at all
 	if !urgent && time.Since(m.movedAt) < dwell {
+		m.moveKey = ""
 		return
 	}
 	if (!urgent || m.moveAge < 2) && (m.moveAge < calm || wait && m.moveAge < patient) {

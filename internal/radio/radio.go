@@ -101,7 +101,7 @@ type Radio struct {
 		samples, lost, clipped, skipped uint64
 		energy                          float64
 		measured                        int
-		busy                            time.Duration
+		busy, transforms                time.Duration // the slower one limits the radio
 	}
 }
 
@@ -247,7 +247,22 @@ func (r *Radio) stream(ctx context.Context) error {
 	r.recent = [10]float64{}
 	first := true
 	meter := time.Now()
-	return dev.Stream(ctx, func(iq []complex64, lost int, at time.Time) {
+	// Transforms are one stage and everything done with them is another, so a
+	// fast radio has two blocks in work at once. When the second falls behind,
+	// the first waits, and then the driver drops samples and says so.
+	type work struct {
+		iq     []complex64
+		frames dsp.Frames
+		lost   int
+		at     time.Time
+		behind int
+		spent  time.Duration
+	}
+	free, full, done := make(chan *work, 2), make(chan *work, 2), make(chan struct{})
+	for range cap(free) {
+		free <- new(work)
+	}
+	handle := func(w *work) {
 		if first {
 			first = false
 			meter = time.Now()
@@ -255,17 +270,46 @@ func (r *Radio) stream(ctx context.Context) error {
 			r.log.Info("radio running", "freq_mhz", float64(cfg.Freq)/1e6, "rate", cfg.Rate)
 		}
 		begin := time.Now()
-		r.block(bank, iq, lost, at)
+		r.take(w.iq, &w.frames, w.behind, w.lost, w.at)
 		r.stats.busy += time.Since(begin)
+		r.stats.transforms += w.spent
 		if el := time.Since(meter); el >= time.Second {
 			r.publishStats(el)
 			meter = time.Now()
 		}
+	}
+	go func() {
+		defer close(done)
+		for w := range full {
+			handle(w)
+			free <- w
+		}
+	}()
+	err = dev.Stream(ctx, func(iq []complex64, lost int, at time.Time) {
+		w := <-free
+		begin := time.Now()
+		w.iq = append(w.iq[:0], iq...)
+		w.lost, w.at, w.behind = lost, at, bank.Pending()
+		bank.Transform(w.iq, &w.frames)
+		w.spent = time.Since(begin)
+		full <- w
 	})
+	close(full)
+	<-done
+	return err
 }
 
-// block runs on the device's worker goroutine for every buffer of samples.
+// block does both stages for one buffer of samples.
 func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Time) {
+	behind := bank.Pending()
+	var f dsp.Frames
+	bank.Transform(iq, &f)
+	r.take(iq, &f, behind, lost, arrived)
+}
+
+// take hands out a buffer of samples and its transforms. behind is how many
+// older samples waited for the first of them.
+func (r *Radio) take(iq []complex64, frames *dsp.Frames, behind, lost int, arrived time.Time) {
 	s := &r.stats
 	s.samples += uint64(len(iq))
 	s.lost += uint64(lost)
@@ -293,8 +337,9 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Tim
 		t.fn(iq, r.center, r.rate)
 	}
 	hop := time.Second / 1000 // a transform's news is its second half
-	done := began.Add(-time.Duration(bank.Pending()) * time.Second / time.Duration(r.rate))
-	bank.Process(iq, func(x []complex64, seq int) {
+	done := began.Add(-time.Duration(behind) * time.Second / time.Duration(r.rate))
+	for i, x := range frames.X {
+		seq := frames.Seq + i
 		r.viewer.add(x, r.center, r.rate, r.skew)
 		r.at, done = done, done.Add(hop)
 		r.leak.process(x, seq)
@@ -302,7 +347,7 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Tim
 		if seq&3 == 0 {
 			r.judge(x)
 		}
-	})
+	}
 }
 
 // crowd is how many channels one goroutine serves. A radio may have a hundred,
@@ -427,14 +472,14 @@ func (r *Radio) publishStats(el time.Duration) {
 		h.Level = 10 * math.Log10(s.energy/float64(s.measured)+1e-12)
 		h.Clipping = float64(s.clipped) / float64(s.measured)
 	}
-	h.Load = s.busy.Seconds() / el.Seconds()
+	h.Load = max(s.busy, s.transforms).Seconds() / el.Seconds()
 	h.Broadcasts = r.leak.list(r.skew)
 	dev := r.dev
 	r.mu.Unlock()
 	if d, ok := dev.(sdr.Overruns); ok {
 		go r.countOverruns(d, el) // a USB request may take a while
 	}
-	r.stats.samples, s.lost, s.skipped, s.clipped, s.energy, s.measured, s.busy = 0, 0, 0, 0, 0, 0, 0
+	r.stats.samples, s.lost, s.skipped, s.clipped, s.energy, s.measured, s.busy, s.transforms = 0, 0, 0, 0, 0, 0, 0, 0
 }
 
 func (r *Radio) countOverruns(d sdr.Overruns, el time.Duration) {

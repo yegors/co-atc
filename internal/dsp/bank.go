@@ -23,17 +23,13 @@ type Bank struct {
 	in   []complex64 // previous hop followed by the one being filled
 	fill int
 	seq  int
-	lane [lanes]lane
+	fft  [lanes]*FFT
+	own  Frames
 }
 
 // Transforms do not depend on each other, so those of one block run at the
 // same time: a radio of 20 MS/s is too much for a single processor core.
 const lanes = 4
-
-type lane struct {
-	fft *FFT
-	x   []complex64
-}
 
 func NewBank(rate int) (*Bank, error) {
 	if rate%1000 != 0 {
@@ -45,8 +41,8 @@ func NewBank(rate int) (*Bank, error) {
 		return nil, err
 	}
 	b := &Bank{Rate: rate, n: n, in: make([]complex64, n), fill: n / 2}
-	for i := range b.lane {
-		b.lane[i] = lane{f.twin(), make([]complex64, n)}
+	for i := range b.fft {
+		b.fft[i] = f.twin()
 	}
 	return b, nil
 }
@@ -54,39 +50,55 @@ func NewBank(rate int) (*Bank, error) {
 // Pending returns how many samples wait for the next transform.
 func (b *Bank) Pending() int { return b.fill - b.n/2 }
 
-// Process feeds samples and calls frame for each completed transform, in order
-// and on the caller's goroutine. x is reused after Process returns or sooner.
-func (b *Bank) Process(iq []complex64, frame func(x []complex64, seq int)) {
+// Frames are the transforms completed by one block of samples.
+type Frames struct {
+	Seq int           // number of the first
+	X   [][]complex64 // valid until the Frames are used again
+	all [][]complex64
+}
+
+// Transform feeds samples and puts the completed transforms into out. Frames
+// of earlier calls stay untouched, so they may be in use meanwhile.
+func (b *Bank) Transform(iq []complex64, out *Frames) {
+	out.Seq, out.X = b.seq, out.X[:0]
+	var others sync.WaitGroup
 	for len(iq) > 0 {
-		ready := 0
-		var others sync.WaitGroup
-		for len(iq) > 0 && ready < lanes {
-			c := copy(b.in[b.fill:], iq)
-			iq = iq[c:]
-			b.fill += c
-			if b.fill < b.n {
-				break
-			}
-			l := &b.lane[ready]
-			copy(l.x, b.in)
-			copy(b.in, b.in[b.n/2:])
-			b.fill = b.n / 2
-			ready++
-			if len(iq) < b.n-b.fill || ready == lanes { // the last one
-				l.fft.Forward(l.x)
-				continue
-			}
-			others.Add(1)
-			go func() {
-				defer others.Done()
-				l.fft.Forward(l.x)
-			}()
+		c := copy(b.in[b.fill:], iq)
+		iq = iq[c:]
+		b.fill += c
+		if b.fill < b.n {
+			break
 		}
-		others.Wait()
-		for i := range ready {
-			frame(b.lane[i].x, b.seq)
-			b.seq++
+		k := len(out.X)
+		if k == len(out.all) {
+			out.all = append(out.all, make([]complex64, b.n))
 		}
+		x := out.all[k]
+		out.X = append(out.X, x)
+		copy(x, b.in)
+		copy(b.in, b.in[b.n/2:])
+		b.fill = b.n / 2
+		b.seq++
+		f := b.fft[k%lanes]
+		if len(iq) < b.n-b.fill || k%lanes == lanes-1 { // the last one, or no lane is left
+			f.Forward(x)
+			others.Wait()
+			continue
+		}
+		others.Add(1)
+		go func() {
+			defer others.Done()
+			f.Forward(x)
+		}()
+	}
+	others.Wait()
+}
+
+// Process feeds samples and calls frame for each completed transform.
+func (b *Bank) Process(iq []complex64, frame func(x []complex64, seq int)) {
+	b.Transform(iq, &b.own)
+	for i, x := range b.own.X {
+		frame(x, b.own.Seq+i)
 	}
 }
 
