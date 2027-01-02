@@ -16,7 +16,7 @@ const opened = new Set(store('rack') || []), past = new Map(); // radio → what
 const byId = id => state.radios.find(r => r.id === id);
 
 export const stateWord = r => ({ off: r.connected === false ? 'Off, not connected' : 'Off', missing: 'Not connected', starting: 'Starting', error: r.health.error, running: '' })[r.health.state];
-export const windowOf = r => { const half = r.rate / 2 * (r.caps.usable || 1); return `${mhz(r.freq - half, 1)}–${mhz(r.freq + half, 1)} MHz`; };
+export const windowOf = r => { const half = r.rate / 2; return `${mhz(r.freq - half, 1)}–${mhz(r.freq + half, 1)} MHz`; };
 // Aircraft close by reach the limit of the converter on 1090 MHz. Their pulses
 // are read all the same, and less gain loses the distant ones.
 const clips = r => r.health.clipping > (isAdsb(r) ? .01 : .002);
@@ -66,7 +66,7 @@ function update(n, r) {
   const btn = q('.pick'); btn.setAttribute('aria-pressed', on); btn.setAttribute('aria-label', `Select ${title(r)}`);
   text(q('.who b'), title(r)); text(q('.who small'), r.model || r.name);
   const kind = job(r), jb = q('.job'); if (jb.k !== kind) { jb.k = kind; jb.replaceChildren(...(kind === 'Airband' || kind === 'Reserved' ? [icon('lock')] : []), kind); }
-  text(q('.at b'), r.freq ? mhz(r.freq) : '–'); text(q('.at small'), live ? windowOf(r).replace(' MHz', '') : 'MHz');
+  text(q('.at b'), r.freq ? mhz(r.freq) : '–'); text(q('.at small'), live ? windowOf(r).replace(' MHz', '') : 'MHz'); q('.at small').title = live ? `Receives ${windowOf(r)}. The outer ${Math.round(r.rate * (1 - r.caps.usable) / 2e5) / 10} MHz on each side is weaker.` : '';
   const does = q('.does'); text(does, words); does.classList.toggle('bad', !!bad); if (bad) does.dataset.tip = trouble(r).join(' ') || words; else delete does.dataset.tip;
   if (face.key !== key) {
     face.key = key;
@@ -227,7 +227,7 @@ function pictures() {
     if (!running(r)) continue;
     g.fillStyle = '#05090b'; g.fillRect(0, 0, wide, h);
     if (band.outline(g, r, 0, 0, wide, h)) { g.fillStyle = color; g.globalAlpha = .4; g.fill(); g.globalAlpha = .9; g.strokeStyle = color; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1; }
-    const span = r.rate * (r.caps.usable || .9);
+    const span = r.rate;
     g.fillStyle = '#e6fff0';
     for (const x of state.receivers) if (!x.temp && x.source === r.id && airband.onAir(x.id)) g.fillRect(Math.round((x.freq - r.freq) / span * wide + wide / 2), 0, 1.5, h);
     const v = Math.max(0, Math.min(1, (r.health.level + 60) / 60)) * h;

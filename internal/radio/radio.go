@@ -738,6 +738,14 @@ func (r *Radio) adopt(next Config) error {
 func (r *Radio) Covers(freq, width float64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.health.State == "running" && r.cfg.covers(freq, width, 1)
+}
+
+// Clean says whether that lies away from the edges of the window as well, where
+// filters weaken what arrives.
+func (r *Radio) Clean(freq, width float64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.health.State == "running" && r.cfg.covers(freq, width, r.caps.Usable)
 }
 
@@ -750,8 +758,8 @@ func (c Config) hardwareFreq() uint64 {
 // so that a signal appears further from the centre than it is.
 func (c Config) skew() float64 { return 1 + c.PPM/1e6 }
 
-func (c Config) covers(freq, width, usable float64) bool {
-	return math.Abs(freq-float64(c.Freq))+width/2 <= float64(c.Rate)/2*usable
+func (c Config) covers(freq, width, share float64) bool {
+	return math.Abs(freq-float64(c.Freq))+width/2 <= float64(c.Rate)/2*share
 }
 
 func (r *Radio) addBand(t *bandTap) (remove func()) {

@@ -28,7 +28,9 @@ export const khz = v => `${+(v / 1000).toFixed(2)} kHz`;
 export const title = r => r.label || r.name;
 export const running = r => r?.health.state === 'running';
 export const saved = () => state.receivers.filter(r => !r.temp);
-export const covers = (r, hz, w = 0) => r.caps.usable && Math.abs(hz - r.freq) + w / 2 <= r.rate / 2 * r.caps.usable;
+export const covers = (r, hz, w = 0) => r.caps.usable && Math.abs(hz - r.freq) + w / 2 <= r.rate / 2;
+// clean leaves out the edges of the window, where filters weaken what arrives.
+export const clean = (r, hz, w = 0) => covers(r, hz, w) && Math.abs(hz - r.freq) + w / 2 <= r.rate / 2 * r.caps.usable;
 
 let active = false, wanted = '', stage = store('view') || 'airband', folded = store('folded') || false;
 export const isAdsb = r => state.status?.adsb.radio === r.id;

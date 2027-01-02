@@ -169,9 +169,9 @@ export class Scope {
     g.imageSmoothingEnabled = false;
     g.drawImage(q.c, 0, q.head, q.c.width, a, dx, fy, dw, a);
     if (q.head) g.drawImage(q.c, 0, 0, q.c.width, q.head, dx, fy + a, dw, q.head);
-    // outside the part of the window that is clean
+    // the edges of the window, where filters weaken what arrives
     const use = this.o.usable(), edge = f.rate / 2 * use;
-    g.fillStyle = 'rgba(4,8,10,.55)';
+    g.fillStyle = 'rgba(4,8,10,.25)';
     if (this.x(f.center - edge) > LEFT) g.fillRect(LEFT, 0, this.x(f.center - edge) - LEFT, h);
     if (this.x(f.center + edge) < w) g.fillRect(this.x(f.center + edge), 0, w, h);
     // axis with band plan

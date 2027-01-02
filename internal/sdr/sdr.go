@@ -42,7 +42,9 @@ type Caps struct {
 	Gains   []Gain   `json:"gains"`
 	Bits    int      `json:"bits"`
 	BiasTee bool     `json:"bias_tee"`
-	// Usable is the fraction of the sample rate not lost to filter edges.
+	// Usable is the fraction of the sample rate that is clean. Outside it,
+	// toward the edges, signals still arrive, but the filters weaken them and
+	// strong ones from just beyond the window may appear mirrored.
 	Usable float64 `json:"usable"`
 	// AloneRate is the highest rate that works while other devices use the
 	// same USB bus. Zero if it does not matter.

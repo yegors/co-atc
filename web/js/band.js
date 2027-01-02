@@ -24,7 +24,7 @@ const inverse = p => { const s = segments.findLast(q => p >= q.at) || segments[0
 const feeds = new Map(); // radio → { sock, smooth, floor, center, rate }
 let canvas, visible = false, o = {}, cursor = null, drag = null, boxes = [];
 const running = r => r.health.state === 'running';
-const half = r => r.rate / 2 * (r.caps.usable || .9);
+const half = r => r.rate / 2;
 export const colorOf = r => r.reservation ? '#ffb02e' : state.status?.adsb.radio === r.id ? '#5fe3f5' : r.auto ? '#4fe08a' : '#ffd042';
 
 function follow() {
@@ -90,9 +90,9 @@ export function outline(g, r, a, y, w, h) {
   const f = feeds.get(r.id);
   if (!f?.smooth || performance.now() - f.at > 2000) return false; // nothing old is drawn
   let top = 0; for (const v of f.smooth) if (v > top) top = v;
-  const want = Math.max(30, (top - f.floor) / 2 + 4), use = r.caps.usable || .9; f.tall = f.tall ? f.tall + (want - f.tall) * .05 : want;
+  const want = Math.max(30, (top - f.floor) / 2 + 4); f.tall = f.tall ? f.tall + (want - f.tall) * .05 : want;
   g.beginPath(); g.moveTo(a, y + h);
-  for (let x = 0; x <= w; x++) { const i0 = Math.floor((.5 - use / 2 + x / w * use) * 512), i1 = Math.max(i0 + 1, Math.ceil((.5 - use / 2 + (x + 1) / w * use) * 512)); let m = 0; for (let i = i0; i < Math.min(512, i1); i++) m = Math.max(m, f.smooth[i]); g.lineTo(a + x, y + h - Math.max(0, Math.min(1, (m - f.floor + 4) / 2 / f.tall)) * (h - 3)); }
+  for (let x = 0; x <= w; x++) { const i0 = Math.min(511, Math.floor(x / w * 512)), i1 = Math.max(i0 + 1, Math.ceil((x + 1) / w * 512)); let m = 0; for (let i = i0; i < Math.min(512, i1); i++) m = Math.max(m, f.smooth[i]); g.lineTo(a + x, y + h - Math.max(0, Math.min(1, (m - f.floor + 4) / 2 / f.tall)) * (h - 3)); }
   g.lineTo(a + w, y + h); g.closePath();
   return true;
 }

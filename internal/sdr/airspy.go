@@ -178,7 +178,7 @@ func (d *airspy) Stream(ctx context.Context, fn func([]complex64, int, time.Time
 
 	const size = 6144 * 24 // whole number of packed groups and USB packets
 	samples := make([]float32, size/12*8)
-	conv := newRealToIQ()
+	conv, rest := newRealToIQ(), level{}
 	// Converting takes a third of the time of everything that follows. A stage
 	// of its own lets one radio use two processor cores. When fn falls behind,
 	// this stage waits, and the queue in pump fills up as usual.
@@ -202,6 +202,7 @@ func (d *airspy) Stream(ctx context.Context, fn func([]complex64, int, time.Time
 	// 8 real samples occupy 12 bytes and become 4 complex ones: 3 bytes each.
 	err := pump(ctx, d.h, size, 12, 3, func(raw []byte, lost int, at time.Time) {
 		n := unpack12(samples, raw)
+		rest.remove(samples[:n])
 		full <- block{conv.process(<-free, samples[:n]), lost, at}
 	})
 	close(full)
@@ -246,6 +247,32 @@ func unpack12(dst []float32, raw []byte) int {
 }
 
 func f12(v uint64) float32 { return float32(int32(v&0xfff)-2048) * (1.0 / 2048) }
+
+// level is the constant offset of the converter. Left in, it would be a strong
+// false signal at the very edge of the window.
+type level struct {
+	mean  float32
+	known bool
+}
+
+func (l *level) remove(x []float32) {
+	if len(x) < 8 {
+		return
+	}
+	var a, b, c, d float32
+	for w := x; len(w) >= 4; w = w[4:] {
+		a, b, c, d = a+w[0], b+w[1], c+w[2], d+w[3]
+	}
+	now := (a + b + c + d) / float32(len(x)&^3)
+	if !l.known {
+		l.mean, l.known = now, true
+	}
+	l.mean += (now - l.mean) * .05
+	m := l.mean
+	for w := x; len(w) >= 4; w = w[4:] {
+		w[0], w[1], w[2], w[3] = w[0]-m, w[1]-m, w[2]-m, w[3]-m
+	}
+}
 
 // realToIQ converts real samples centred on a quarter of their rate into
 // complex baseband at half the rate.

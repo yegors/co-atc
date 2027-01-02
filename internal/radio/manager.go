@@ -220,7 +220,8 @@ func (m *Manager) housekeeping() {
 
 // plan gives every receiver a radio whose window covers it. A receiver stays
 // where it is if it can, otherwise the narrowest suitable radio wins, which
-// leaves wide ones free.
+// leaves wide ones free. The edge of a window serves only if no radio has the
+// channel in the clean part of its own.
 func (m *Manager) plan() {
 	m.planning.Lock()
 	defer m.planning.Unlock()
@@ -229,17 +230,16 @@ func (m *Manager) plan() {
 		rx.mu.Lock()
 		cfg, cur := rx.cfg, rx.radio
 		rx.mu.Unlock()
+		freq, width := float64(cfg.Freq), cfg.Mode.Span(cfg.Width)
 		var best *Radio
+		clean := false
 		for _, r := range radios {
-			if cfg.Radio != "" && cfg.Radio != r.ID || !r.Covers(float64(cfg.Freq), cfg.Mode.Span(cfg.Width)) {
+			if cfg.Radio != "" && cfg.Radio != r.ID || !r.Covers(freq, width) {
 				continue
 			}
-			if r == cur {
-				best = r
-				break
-			}
-			if best == nil || r.Status().Rate < best.Status().Rate {
-				best = r
+			c := r.Clean(freq, width)
+			if best == nil || c && !clean || c == clean && best != cur && (r == cur || r.Status().Rate < best.Status().Rate) {
+				best, clean = r, c
 			}
 		}
 		if best != cur {
@@ -248,7 +248,7 @@ func (m *Manager) plan() {
 		}
 		var others []*Radio
 		for _, r := range radios {
-			if best != nil && r != best && cfg.Radio == "" && cfg.Mode == dsp.AM && r.Covers(float64(cfg.Freq), cfg.Mode.Span(cfg.Width)) {
+			if best != nil && r != best && cfg.Radio == "" && cfg.Mode == dsp.AM && r.Clean(freq, width) {
 				others = append(others, r)
 			}
 		}

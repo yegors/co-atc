@@ -73,3 +73,30 @@ func BenchmarkRealToIQ(b *testing.B) {
 		r.process(dst, x)
 	}
 }
+
+// The offset of the converter goes, the signal stays.
+func TestLevel(t *testing.T) {
+	var l level
+	for range 5 {
+		x := make([]float32, 98304)
+		for i := range x {
+			x[i] = .01 + .1*float32(math.Cos(2*math.Pi*.25*float64(i)))
+		}
+		l.remove(x)
+		sum, power := 0.0, 0.0
+		for _, v := range x {
+			sum, power = sum+float64(v), power+float64(v)*float64(v)
+		}
+		if m := sum / float64(len(x)); math.Abs(m) > 1e-5 || math.Abs(power/float64(len(x))-.005) > 1e-5 {
+			t.Fatalf("mean %g, power %g", m, power/float64(len(x)))
+		}
+	}
+}
+
+func BenchmarkLevel(b *testing.B) {
+	var l level
+	x := make([]float32, 98304)
+	for range b.N {
+		l.remove(x)
+	}
+}

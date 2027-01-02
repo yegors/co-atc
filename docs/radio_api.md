@@ -49,6 +49,7 @@ A sample goes missing when the client is too slow, when this computer is too bus
 ### Notes
 
 - About 80% of a slice's rate is flat; the edges roll off.
+- A radio receives across its whole sample rate: 10 MS/s is 10 MHz. Toward the edges its filters weaken signals, and strong ones from just outside may appear mirrored. `caps.usable` is the clean share in the middle; co-atc prefers it when it has a choice.
 - A client that reads too slowly loses samples; nobody else is affected. Full Airspy `cs16` needs 320 Mbit/s, full HackRF `cs8` about 280 Mbit/s, so prefer a slice.
 - If the radio is retuned away from a slice, the stream pauses and closes after 30 s. A full-rate stream keeps going at the new frequency, so watch `/api/radios` or hold a reservation.
 

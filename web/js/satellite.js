@@ -7,15 +7,15 @@ import { state, on, choose, realNow } from './live.js';
 import { center } from './scope.js';
 import { country } from './geo.js';
 import { fit } from './waterfall.js';
-import { running, covers, title, aim } from './radios.js';
+import { running, clean, title, aim } from './radios.js';
 
 const MONO = '"B612 Mono", ui-monospace, monospace';
 // name, centre to tune to, is a radio receiving it, what one sees when not
 const topics = {
   aero: ['Aircraft', 1545.7e6, r => overlap(r, 1544e6, 1546.7e6), 'Messages that ground stations send to aircraft over oceans and continents.', ['Last', 'Flight', 'Reg', 'Type', 'Country', 'Sent to it', 'Texts', 'MHz'], 'No aircraft yet.'],
-  ships: ['Ship safety', 1537.8e6, r => covers(r, 1537.7e6, 6000), 'Weather, navigation and distress broadcasts to all ships.', ['UTC', 'Priority', 'Kind', 'Text'], 'No broadcast yet. There are a few in an hour.'],
-  iridium: ['Iridium', 1626.27e6, r => covers(r, 1626.270833e6, 11e4), 'Satellites passing over, by their own reports.', ['Last', 'Satellite', 'Direction', 'Height', 'Beam', 'dB', 'Shift', 'Alerts'], 'No satellite yet. One passes every few minutes.'],
-  gps: ['GPS', 1575.42e6, r => covers(r, 1575.42e6, 1.9e6), 'Which navigation satellites arrive, and how strong.', ['Number', 'System', 'Strength', 'dB-Hz', 'Shift'], 'No satellite heard in the last look.'],
+  ships: ['Ship safety', 1537.8e6, r => clean(r, 1537.7e6, 6000), 'Weather, navigation and distress broadcasts to all ships.', ['UTC', 'Priority', 'Kind', 'Text'], 'No broadcast yet. There are a few in an hour.'],
+  iridium: ['Iridium', 1626.27e6, r => clean(r, 1626.270833e6, 11e4), 'Satellites passing over, by their own reports.', ['Last', 'Satellite', 'Direction', 'Height', 'Beam', 'dB', 'Shift', 'Alerts'], 'No satellite yet. One passes every few minutes.'],
+  gps: ['GPS', 1575.42e6, r => clean(r, 1575.42e6, 1.9e6), 'Which navigation satellites arrive, and how strong.', ['Number', 'System', 'Strength', 'dB-Hz', 'Shift'], 'No satellite heard in the last look.'],
   signals: ['All signals', 0, r => overlap(r, 1525e6, 1559e6), 'Every steady Inmarsat signal in the window, read or not.', ['MHz', 'What', 'bit/s', 'dB', 'Width', 'Good', 'Bad', 'Station', 'Texts'], 'No signal yet.'],
 };
 const overlap = (r, lo, hi) => Math.min(r.freq + r.rate / 2 * r.caps.usable, hi) - Math.max(r.freq - r.rate / 2 * r.caps.usable, lo) > 2e5;

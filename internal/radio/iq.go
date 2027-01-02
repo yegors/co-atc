@@ -303,9 +303,12 @@ func (m *Manager) OpenIQ(q IQRequest) (*IQStream, error) {
 			return nil, errors.New("give a radio or a freq")
 		}
 		for _, c := range m.allRadios() {
-			if c.Covers(float64(q.Freq), 0.8*float64(q.Rate)) {
+			if c.Clean(float64(q.Freq), 0.8*float64(q.Rate)) {
 				r = c
 				break
+			}
+			if r == nil && c.Covers(float64(q.Freq), 0.8*float64(q.Rate)) {
+				r = c // the edge of a window, unless another has it clean
 			}
 		}
 		if r == nil {
