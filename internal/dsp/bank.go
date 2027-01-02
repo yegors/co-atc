@@ -3,6 +3,7 @@ package dsp
 import (
 	"fmt"
 	"math"
+	"sync"
 )
 
 // BinHz is the frequency resolution of a Bank. One transform covers 2 ms and
@@ -19,11 +20,19 @@ const BinHz = 500
 type Bank struct {
 	Rate int
 	n    int
-	fft  *FFT
 	in   []complex64 // previous hop followed by the one being filled
 	fill int
-	x    []complex64
 	seq  int
+	lane [lanes]lane
+}
+
+// Transforms do not depend on each other, so those of one block run at the
+// same time: a radio of 20 MS/s is too much for a single processor core.
+const lanes = 4
+
+type lane struct {
+	fft *FFT
+	x   []complex64
 }
 
 func NewBank(rate int) (*Bank, error) {
@@ -35,27 +44,49 @@ func NewBank(rate int) (*Bank, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Bank{Rate: rate, n: n, fft: f, in: make([]complex64, n), fill: n / 2, x: make([]complex64, n)}, nil
+	b := &Bank{Rate: rate, n: n, in: make([]complex64, n), fill: n / 2}
+	for i := range b.lane {
+		b.lane[i] = lane{f.twin(), make([]complex64, n)}
+	}
+	return b, nil
 }
 
 // Pending returns how many samples wait for the next transform.
 func (b *Bank) Pending() int { return b.fill - b.n/2 }
 
-// Process feeds samples and calls frame for each completed transform.
+// Process feeds samples and calls frame for each completed transform, in order
+// and on the caller's goroutine. x is reused after Process returns or sooner.
 func (b *Bank) Process(iq []complex64, frame func(x []complex64, seq int)) {
 	for len(iq) > 0 {
-		c := copy(b.in[b.fill:], iq)
-		iq = iq[c:]
-		b.fill += c
-		if b.fill < b.n {
-			return
+		ready := 0
+		var others sync.WaitGroup
+		for len(iq) > 0 && ready < lanes {
+			c := copy(b.in[b.fill:], iq)
+			iq = iq[c:]
+			b.fill += c
+			if b.fill < b.n {
+				break
+			}
+			l := &b.lane[ready]
+			copy(l.x, b.in)
+			copy(b.in, b.in[b.n/2:])
+			b.fill = b.n / 2
+			ready++
+			if len(iq) < b.n-b.fill || ready == lanes { // the last one
+				l.fft.Forward(l.x)
+				continue
+			}
+			others.Add(1)
+			go func() {
+				defer others.Done()
+				l.fft.Forward(l.x)
+			}()
 		}
-		copy(b.x, b.in)
-		copy(b.in, b.in[b.n/2:])
-		b.fill = b.n / 2
-		b.fft.Forward(b.x)
-		frame(b.x, b.seq)
-		b.seq++
+		others.Wait()
+		for i := range ready {
+			frame(b.lane[i].x, b.seq)
+			b.seq++
+		}
 	}
 }
 

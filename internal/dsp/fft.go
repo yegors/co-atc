@@ -47,6 +47,9 @@ func NewFFT(n int) (*FFT, error) {
 	return f, nil
 }
 
+// twin returns a transform that may run at the same time as f.
+func (f *FFT) twin() *FFT { return &FFT{n: f.n, passes: f.passes, tmp: make([]complex64, f.n)} }
+
 // Size returns the transform length.
 func (f *FFT) Size() int { return f.n }
 
