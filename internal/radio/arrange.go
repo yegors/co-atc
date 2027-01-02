@@ -75,15 +75,48 @@ func worth(slots []slot, wants []Want) float64 {
 	return total
 }
 
+// place is one centre a radio could have, and what comes of it.
+type place struct {
+	center float64
+	bonus  float64 // for staying, less for wants that fall on the false signal
+	hears  []int   // wants
+}
+
 // arrange finds centres that make the most of all movable radios together. It
 // tries every window that begins or ends at a wanted signal: a best one is
 // always among them.
+//
+// That can be a million combinations, so each is not valued by worth but by
+// what the last radio placed adds to the others. The result is the same.
 func arrange(slots []slot, wants []Want) []slot {
-	slots = slices.Clone(slots)
-	tries := make([][]float64, len(slots))
+	best := slices.Clone(slots)
+	tries := make([][]place, len(slots))
+	power := make([][]float64, len(slots)) // of each want at each radio
 	free := 0
 	for i, s := range slots {
-		tries[i] = []float64{s.center}
+		power[i] = make([]float64, len(wants))
+		for j := range wants {
+			power[i][j] = math.Pow(10, wants[j].Ears[s.id]/10)
+		}
+		try := func(c float64) {
+			p := place{center: c}
+			if c == s.center && !s.fixed {
+				p.bonus = loyalty
+			}
+			for j := range wants {
+				w := &wants[j]
+				d := math.Abs(w.Freq - c)
+				if d+w.Width/2 > s.reach || w.Radio != "" && w.Radio != s.id {
+					continue
+				}
+				if d < spur {
+					p.bonus -= w.Value / 4
+				}
+				p.hears = append(p.hears, j)
+			}
+			tries[i] = append(tries[i], p)
+		}
+		try(s.center)
 		if s.fixed {
 			continue
 		}
@@ -91,27 +124,74 @@ func arrange(slots []slot, wants []Want) []slot {
 		for _, w := range wants {
 			r := s.reach - w.Width/2 - edge
 			for _, c := range []float64{math.Ceil((w.Freq-r)/step) * step, math.Floor((w.Freq+r)/step) * step} {
-				if c >= s.lo && c <= s.hi && !slices.Contains(tries[i], c) {
-					tries[i] = append(tries[i], c)
+				if c >= s.lo && c <= s.hi && !slices.ContainsFunc(tries[i], func(p place) bool { return p.center == c }) {
+					try(c)
 				}
 			}
 		}
 	}
-	was := slices.Clone(slots)
-	best, top := slices.Clone(slots), worth(slots, wants)+loyalty*float64(free)
-	value := func() float64 {
-		v := worth(slots, wants)
-		for i := range slots {
-			if slots[i].center == was[i].center && !slots[i].fixed {
-				v += loyalty
+	top := worth(slots, wants) + loyalty*float64(free)
+	at := make([]int, len(slots)) // the best place of each so far
+
+	// What the radios placed already do for each want: how many hear it, with
+	// what power, and what that is worth in all.
+	count, sum, level := make([]int, len(wants)), make([]float64, len(wants)), make([]float64, len(wants))
+	const loud = perDB * 10
+	total := 0.0
+	add := func(i int, p *place) {
+		total += p.bonus
+		for _, j := range p.hears {
+			count[j]++
+			sum[j] += power[i][j]
+		}
+	}
+	value := func() {
+		for j := range wants {
+			if count[j] == 0 {
+				continue
+			}
+			total += heard * wants[j].Value
+			if wants[j].Voice {
+				level[j] = loud * math.Log10(sum[j])
+				total += level[j]
+				if count[j] > 1 && wants[j].New {
+					total += curious
+				}
 			}
 		}
-		return v
 	}
-	note := func() {
-		if v := value(); v > top+1e-6 {
-			top = v
-			copy(best, slots)
+	// with is the value when radio i goes to p as well.
+	with := func(i int, p *place) float64 {
+		v, product, n := total+p.bonus, 1.0, 0
+		mine := power[i]
+		for _, j := range p.hears {
+			w := &wants[j]
+			if count[j] == 0 {
+				v += heard * w.Value
+			} else if w.Voice {
+				v -= level[j]
+				if count[j] == 1 && w.New {
+					v += curious
+				}
+			}
+			if w.Voice { // one logarithm for many factors
+				if product *= sum[j] + mine[j]; n&15 == 15 {
+					v += loud * math.Log10(product)
+					product = 1
+				}
+				n++
+			}
+		}
+		return v + loud*math.Log10(product)
+	}
+	begin := func(i, k int) { // all others at their best so far
+		total = 0
+		clear(count)
+		clear(sum)
+		for o := range slots {
+			if o != i && o != k {
+				add(o, &tries[o][at[o]])
+			}
 		}
 	}
 	// Pairs are tried in every combination, with the others at their best so far.
@@ -120,19 +200,36 @@ func arrange(slots []slot, wants []Want) []slot {
 			if slots[i].fixed && slots[k].fixed {
 				continue
 			}
-			copy(slots, best)
-			for _, a := range tries[i] {
-				slots[i].center = a
-				if k == i {
-					note()
-					continue
+			was := slices.Clone(at)
+			if k == i {
+				begin(i, k)
+				value()
+				for a := range tries[i] {
+					if v := with(i, &tries[i][a]); v > top+1e-6 {
+						top, at = v, slices.Clone(was)
+						at[i] = a
+					}
 				}
-				for _, b := range tries[k] {
-					slots[k].center = b
-					note()
+				continue
+			}
+			for a := range tries[i] {
+				hold := at
+				at = was
+				begin(i, k)
+				at = hold
+				add(i, &tries[i][a])
+				value()
+				for b := range tries[k] {
+					if v := with(k, &tries[k][b]); v > top+1e-6 {
+						top, at = v, slices.Clone(was)
+						at[i], at[k] = a, b
+					}
 				}
 			}
 		}
+	}
+	for i := range best {
+		best[i].center = tries[i][at[i]].center
 	}
 	return best
 }

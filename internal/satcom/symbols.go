@@ -3,6 +3,7 @@ package satcom
 import (
 	"math"
 	"math/cmplx"
+	"slices"
 
 	"github.com/yegors/co-atc/internal/dsp"
 )
@@ -28,6 +29,8 @@ type symbols struct {
 	shape
 	taps    []float32
 	hist    []complex64
+	line    []complex64 // hist and the samples of one call, on the carrier
+	smooth  []complex64 // the same, filtered
 	seek    []complex64
 	power   []float64
 	fft     *dsp.FFT
@@ -50,6 +53,13 @@ type symbols struct {
 }
 
 const window = 8192 // samples searched for a carrier
+
+var hann = func() (w [window]float64) {
+	for i := range w {
+		w[i] = 1 - math.Cos(2*math.Pi*float64(i)/window)
+	}
+	return
+}()
 
 func newSymbols(s shape) *symbols {
 	x := &symbols{shape: s, osc: 1, half: 1, hstep: cmplx.Exp(complex(0, math.Pi*s.baud/float64(s.rate)))}
@@ -88,7 +98,7 @@ func (x *symbols) find(iq []complex64, lim float64) (hz float64, ok bool) {
 	}
 	mean /= window
 	for i, v := range iq[:window] {
-		w := float32((1 - math.Cos(2*math.Pi*float64(i)/window)) / mean)
+		w := float32(hann[i] / mean)
 		s := v * v
 		buf[i] = complex(real(s)*w, imag(s)*w)
 	}
@@ -137,21 +147,19 @@ func (x *symbols) process(iq []complex64, emit func(v float32)) {
 	x.osc /= complex(cmplx.Abs(x.osc), 0)
 	x.half /= complex(cmplx.Abs(x.half), 0)
 	n := len(x.taps) - 1
-	buf := append(make([]complex64, 0, n+len(iq)), x.hist...)
+	buf := append(x.line[:0], x.hist...)
 	for _, v := range iq {
 		buf = append(buf, complex64(complex128(v)*x.osc))
 		x.osc *= step
 	}
 	copy(x.hist, buf[len(buf)-n:])
+	x.line = buf
 	keep := complex(1/(x.hold*float64(x.rate)/x.baud), 0)
-	for i := range iq {
-		var re, im float32
-		for j, t := range x.taps {
-			v := buf[i+j]
-			re += real(v) * t
-			im += imag(v) * t
-		}
-		z := complex(float64(re), float64(im))
+	x.smooth = slices.Grow(x.smooth[:0], len(iq))
+	out := x.smooth[:len(iq)]
+	dsp.Convolve(out, buf, x.taps)
+	for _, v := range out {
+		z := complex128(v)
 		x.z = [3]complex128{x.z[1], x.z[2], z}
 		s := z * z
 		x.half *= x.hstep

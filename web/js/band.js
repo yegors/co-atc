@@ -1,7 +1,7 @@
 // The frequency bar: where every radio is, from 1.8 MHz to 6 GHz in one line.
 // The scale is stretched where there is something to hear. Band names lead to
 // the band, a window belongs to a radio, anything else tunes there.
-import { $, el, connect, wsURL, mhz, text } from './util.js';
+import { $, el, connect, wsURL, mhz, text, frames, level } from './util.js';
 import { state, on } from './live.js';
 import { audio } from './audio.js';
 import { bandAt, bandColor, fit } from './waterfall.js';
@@ -22,7 +22,7 @@ const place = hz => { const s = segmentAt(hz); return s.at + Math.max(0, (hz / 1
 const inverse = p => { const s = segments.findLast(q => p >= q.at) || segments[0]; return (s[0] + Math.min(1, (p - s.at) / s.share) * (s[1] - s[0])) * 1e6; };
 
 const feeds = new Map(); // radio → { sock, smooth, floor, center, rate }
-let canvas, visible = false, o = {}, last = 0, cursor = null, drag = null, boxes = [];
+let canvas, visible = false, o = {}, cursor = null, drag = null, boxes = [];
 const running = r => r.health.state === 'running';
 const half = r => r.rate / 2 * (r.caps.usable || .9);
 export const colorOf = r => r.reservation ? '#ffb02e' : state.status?.adsb.radio === r.id ? '#5fe3f5' : r.auto ? '#4fe08a' : '#ffd042';
@@ -30,14 +30,14 @@ export const colorOf = r => r.reservation ? '#ffb02e' : state.status?.adsb.radio
 function follow() {
   const want = visible ? state.radios.filter(running).map(r => r.id) : [];
   for (const [id, f] of feeds) if (!want.includes(id)) { f.sock.close(); feeds.delete(id); }
-  for (const id of want) if (!feeds.has(id)) { const f = {}; feeds.set(id, f); f.sock = connect(wsURL(`/api/radios/${id}/spectrum`), { message: b => take(f, b) }); }
+  for (const id of want) if (!feeds.has(id)) { const f = {}; feeds.set(id, f); f.sock = connect(wsURL(`/api/radios/${id}/spectrum?bins=0`), { message: b => take(f, b) }); }
 }
 function take(f, buf) { // only the coarse picture of the whole window
   const v = new DataView(buf), all = new Uint8Array(buf, 36 + v.getUint32(32, true), 512), center = v.getFloat64(16, true);
   if (!f.smooth || f.center !== center) f.smooth = Float32Array.from(all);
   f.at = performance.now(); f.center = center; f.rate = v.getFloat64(24, true);
   for (let i = 0; i < 512; i++) f.smooth[i] += (all[i] - f.smooth[i]) * (all[i] > f.smooth[i] ? .6 : .15);
-  const base = Uint8Array.from(all).sort()[170];
+  const base = level(all, 170);
   f.floor = f.floor === undefined || Math.abs(f.floor - base) > 30 ? base : f.floor + (base - f.floor) * .08;
 }
 
@@ -58,10 +58,8 @@ function layout(w, h) {
   const tall = (h - FOOT) / Math.max(1, ends.length);
   for (const b of boxes) { b.y = b.lane * tall + 1; b.h = tall - 3; }
 }
-function frame(now) {
-  requestAnimationFrame(frame);
-  if (!visible || document.hidden || now - last < 60 || !canvas.clientWidth) return;
-  last = now;
+function frame() {
+  if (!canvas.clientWidth) return;
   const [g, w, h] = fit(canvas), base = h - FOOT, X = hz => place(hz) * w;
   g.fillStyle = '#060b0d'; g.fillRect(0, 0, w, h);
   let right = -9;
@@ -158,5 +156,6 @@ export function start(options) {
   canvas.onpointercancel = () => { drag = null; };
   canvas.onpointerleave = () => { cursor = null; };
   on('radios', follow);
-  requestAnimationFrame(frame);
+  const wake = frames(100, () => visible, frame);
+  for (const k of ['pointermove', 'pointerleave', 'pointerup']) canvas.addEventListener(k, wake);
 }

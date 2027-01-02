@@ -4,6 +4,7 @@ package dsp
 import (
 	"fmt"
 	"math"
+	"sync"
 )
 
 // FFT is a complex transform of a fixed size whose only prime factors are 2,
@@ -15,17 +16,41 @@ import (
 type FFT struct {
 	n      int
 	passes []pass
-	tmp    []complex64
+	spare  sync.Pool // buffers of n samples
 }
 
 type pass struct {
 	radix, groups, stride int
 	tw                    []complex64 // (radix-1) factors per group
+	rows                  []complex64 // the same for pass4first, if that can do it
 }
 
-// NewFFT plans a transform. An FFT must not be used concurrently.
+// plans holds every transform in use. Hundreds of channels share a few sizes,
+// and share the processor's cache if they share the tables.
+var plans sync.Map // planKey: *FFT
+
+type planKey struct {
+	n    int
+	fast bool
+}
+
+// NewFFT returns the transform of a size. It may be used by several goroutines
+// at the same time.
 func NewFFT(n int) (*FFT, error) {
-	f := &FFT{n: n, tmp: make([]complex64, n)}
+	if f, ok := plans.Load(planKey{n, fast}); ok {
+		return f.(*FFT), nil
+	}
+	f, err := plan(n)
+	if err != nil {
+		return nil, err
+	}
+	kept, _ := plans.LoadOrStore(planKey{n, fast}, f)
+	return kept.(*FFT), nil
+}
+
+func plan(n int) (*FFT, error) {
+	f := &FFT{n: n}
+	f.spare.New = func() any { b := make([]complex64, n); return &b }
 	rest, stride := n, 1
 	for _, r := range []int{4, 2, 3, 5} {
 		for rest%r == 0 && rest > 1 {
@@ -34,6 +59,15 @@ func NewFFT(n int) (*FFT, error) {
 				for k := 1; k < r; k++ {
 					s, c := math.Sincos(-2 * math.Pi * float64(g*k) / float64(rest))
 					p.tw = append(p.tw, complex(float32(c), float32(s)))
+				}
+			}
+			if fast && r == 4 && stride == 1 && p.groups%4 == 0 {
+				for g := 0; g < p.groups; g += 4 {
+					for k := range 3 {
+						for i := range 4 {
+							p.rows = append(p.rows, p.tw[3*(g+i)+k])
+						}
+					}
 				}
 			}
 			f.passes = append(f.passes, p)
@@ -47,22 +81,42 @@ func NewFFT(n int) (*FFT, error) {
 	return f, nil
 }
 
-// twin returns a transform that may run at the same time as f.
-func (f *FFT) twin() *FFT { return &FFT{n: f.n, passes: f.passes, tmp: make([]complex64, f.n)} }
-
 // Size returns the transform length.
 func (f *FFT) Size() int { return f.n }
 
 // Forward transforms x in place, without scaling.
 func (f *FFT) Forward(x []complex64) {
-	src, dst := x[:f.n], f.tmp
+	tmp := f.spare.Get().(*[]complex64)
+	src, dst := x[:f.n], *tmp
 	for i := range f.passes {
 		f.passes[i].run(dst, src)
 		src, dst = dst, src
 	}
 	if len(f.passes)%2 == 1 {
-		copy(x, f.tmp)
+		copy(x, *tmp)
 	}
+	f.spare.Put(tmp)
+}
+
+// From puts the transform of x into out, which must be other memory. It saves
+// Forward's copying.
+func (f *FFT) From(out, x []complex64) {
+	out, x = out[:f.n], x[:f.n]
+	if len(f.passes) == 0 {
+		copy(out, x)
+		return
+	}
+	tmp := f.spare.Get().(*[]complex64)
+	dst, other := out, *tmp
+	if len(f.passes)%2 == 0 {
+		dst, other = other, dst
+	}
+	src := x
+	for i := range f.passes {
+		f.passes[i].run(dst, src)
+		src, dst, other = dst, other, dst
+	}
+	f.spare.Put(tmp)
 }
 
 // Inverse computes the unscaled inverse transform of x in place.
@@ -83,6 +137,23 @@ func mul(a, b complex64) complex64 {
 
 func (p *pass) run(dst, src []complex64) {
 	m, s := p.groups, p.stride
+	if p.rows != nil {
+		pass4first(&dst[0], &src[0], m, &p.rows[0])
+		return
+	}
+	if fast && s%4 == 0 {
+		switch p.radix {
+		case 2:
+			pass2(&dst[0], &src[0], m, s, &p.tw[0])
+		case 3:
+			pass3(&dst[0], &src[0], m, s, &p.tw[0])
+		case 4:
+			pass4(&dst[0], &src[0], m, s, &p.tw[0])
+		case 5:
+			pass5(&dst[0], &src[0], m, s, &p.tw[0])
+		}
+		return
+	}
 	switch p.radix {
 	case 2:
 		for g := 0; g < m; g++ {

@@ -31,6 +31,8 @@ A complete rewrite. co-atc now runs the radios itself and needs no other program
 
 - Transcription works with any server that has an OpenAI-compatible API.
 - Linux only.
+- Much less work for the processor, on the computer with the radios and in the browser. Processors with AVX2 gain most.
+- Live events: the list `receivers` comes once a second instead of four times, and at once when a channel is added, changed or removed. How loud open channels are comes ten times a second in `voices`, as before.
 
 ### Removed
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"time"
 
 	"github.com/yegors/co-atc/internal/dsp"
 )
@@ -52,8 +53,8 @@ func (m *Manager) Measure(ctx context.Context, id string, c ReceiverConfig, emit
 			known = true
 		}
 	}
-	t.fn = func(z []complex64) { // everything here runs on the radio's goroutine
-		pcm, _ = v.Process(z, r.at.Sub(epoch).Seconds(), pcm[:0])
+	t.fn = func(z []complex64, at time.Time) { // nothing else here runs meanwhile
+		pcm, _ = v.Process(z, at.Sub(epoch).Seconds(), pcm[:0])
 		if ms++; ms%100 != 0 || !known || ms < 200 {
 			return
 		}

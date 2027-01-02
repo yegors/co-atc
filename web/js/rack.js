@@ -1,7 +1,7 @@
 // The radios in the right column. Closed, a card says what a radio is, where
 // it is tuned, what it is connected to and how it does, each in its place.
 // Open, it holds everything that can be set. Any number may be open.
-import { $, el, icon, sync, text, api, mhz, store, num } from './util.js';
+import { $, el, icon, sync, text, api, mhz, store, num, frames } from './util.js';
 import { state } from './live.js';
 import { fit } from './waterfall.js';
 import * as band from './band.js';
@@ -11,7 +11,7 @@ import * as airband from './airband.js';
 import * as gear from './gear.js';
 import { ask, badge, change, covers, fits, isAdsb, number, patch, pick, reaches, remove, running, saved, stand, title, toAdsb } from './radios.js';
 
-let active = false, last = 0, chosen = '';
+let active = false, chosen = '';
 const opened = new Set(store('rack') || []), past = new Map(); // radio → what its health was, once a second
 const byId = id => state.radios.find(r => r.id === id);
 
@@ -217,10 +217,7 @@ function curve(c, list, lo, hi) {
 }
 // What each radio receives now: its spectrum, bright lines where somebody
 // speaks, and the level at the converter on the right.
-function pictures(now) {
-  requestAnimationFrame(pictures);
-  if (!active || document.hidden || now - last < 120) return;
-  last = now;
+function pictures() {
   const view = $('radio-cards').getBoundingClientRect();
   for (const n of $('radio-cards').children) {
     const c = n.querySelector('.face canvas'), r = byId(n.dataset.key), b = c.getBoundingClientRect();
@@ -258,5 +255,5 @@ export function show(v) { active = v; draw(); }
 export function start() {
   gear.start(draw);
   $('rack-all').onclick = () => { const close = state.radios.every(r => opened.has(r.id)); for (const r of state.radios) opened[close ? 'delete' : 'add'](r.id); store('rack', [...opened]); draw(); };
-  requestAnimationFrame(pictures);
+  frames(150, () => active, pictures);
 }

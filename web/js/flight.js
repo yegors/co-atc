@@ -1,5 +1,5 @@
 // Everything about the selected aircraft.
-import { $, el, icon, sync, text, ago, num, deg, mmss, pad, signed, clock, mhz, zulu, store } from './util.js';
+import { $, el, icon, sync, text, ago, num, deg, mmss, pad, signed, clock, mhz, zulu, store, frames } from './util.js';
 import { state, on, name, choose, phase, phases, quiet, now, seconds, emergency } from './live.js';
 import { center, follow, detail, heightColor, measureFrom, map } from './scope.js';
 import { derive, predict, closest, bearing, country, wake, wrap } from './geo.js';
@@ -161,13 +161,8 @@ export function start() {
   on('selected', hex => { follow.on = false; detail.mark = null; if (!hex) detail.ring = 0; $('pane').scrollTop = 0; draw(); });
   on('path', () => { if (tab === 'flight') profile($('profile'), detail.path, heightColor); draw(); });
   setInterval(draw, 500);
-  let last = 0;
-  const frame = t => {
-    requestAnimationFrame(frame);
-    if (t - last < 50 || $('flight').hidden || tab !== 'flight' || document.body.dataset.view !== 'airspace') return;
-    last = t;
+  frames(50, () => !$('flight').hidden && tab === 'flight' && document.body.dataset.view === 'airspace', () => {
     const a = state.aircraft.get(state.selected);
     if (a) instruments($('pfd'), a, derive(a, state.area?.declination), state.area?.declination || 0);
-  };
-  requestAnimationFrame(frame);
+  });
 }

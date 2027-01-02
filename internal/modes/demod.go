@@ -61,6 +61,7 @@ type Demod struct {
 	stats Stats
 	known map[uint32]uint64 // address -> sample number when last confirmed
 	bits  [112]float32
+	msg   [14]byte
 	order []int
 }
 
@@ -114,15 +115,37 @@ func (d *Demod) area(u int) float64 {
 
 // preamble compares the four pulses at 0, 1, 3.5 and 4.5 µs with the gaps
 // around them. It returns the mean pulse level and mean gap level.
-func (d *Demod) preamble(u int) (pulse, gap float64) {
-	a0, a1, a2, a3 := d.area(u), d.area(u+6), d.area(u+12), d.area(u+18)
-	b0, b1, b2, b3 := d.area(u+42), d.area(u+48), d.area(u+54), d.area(u+60)
-	p := (a1 - a0) + (a3 - a2) + (b1 - b0) + (b3 - b2)
+func (d *Demod) preamble(i, phase int) (pulse, gap float64) {
+	sum, mag := d.sum[i:i+19], d.mag[i:i+19]
+	var a [len(edges)]float64
+	for k, e := range &edgesAt[phase] {
+		a[k] = sum[e.sample] + float64(mag[e.sample])*e.part
+	}
+	p := (a[1] - a[0]) + (a[3] - a[2]) + (a[5] - a[4]) + (a[7] - a[6])
 	// The gap after the last pulse is cut short: a message that starts late
 	// inside another one is still worth trying.
-	g := (a2 - a1) + (b0 - a3) + (b2 - b1) + (d.area(u+84) - b3)
+	g := (a[2] - a[1]) + (a[4] - a[3]) + (a[6] - a[5]) + (a[8] - a[7])
 	return p / 24, g / 60
 }
+
+// edges are the units at which the pulses of a preamble begin and end, and
+// where the gap after them does.
+var edges = [...]int{0, 6, 12, 18, 42, 48, 54, 60, 84}
+
+// edgesAt is the same in samples, for each of the five places within one at
+// which a message can begin.
+var edgesAt = func() (t [unitsPerSample][len(edges)]struct {
+	sample int
+	part   float64
+}) {
+	for p := range t {
+		for k, e := range edges {
+			t[p][k].sample = (p + e) / unitsPerSample
+			t[p][k].part = float64((p+e)%unitsPerSample) / unitsPerSample
+		}
+	}
+	return
+}()
 
 const preambleRatio = 1.55
 
@@ -143,10 +166,9 @@ func (d *Demod) scan(end int, emit func(Frame)) int {
 		best, bestU := 0.0, -1
 		var level float64
 		for p := 0; p < unitsPerSample; p++ {
-			u := i*unitsPerSample + p
-			pulse, gap := d.preamble(u)
+			pulse, gap := d.preamble(i, p)
 			if r := pulse / (gap + 1e-9); r > best {
-				best, bestU, level = r, u, pulse
+				best, bestU, level = r, i*unitsPerSample+p, pulse
 			}
 		}
 		if best < preambleRatio {
@@ -191,22 +213,39 @@ func (d *Demod) try(u int) (Frame, bool) {
 }
 
 func (d *Demod) slice(from int, bits []float32) {
+	// Half a bit is one sample and one unit more, so there is nothing to
+	// divide. area(from) written out:
+	i := from / unitsPerSample
+	k := from - i*unitsPerSample
+	sum, mag := d.sum, d.mag
+	next := func() float64 {
+		i++
+		if k++; k == unitsPerSample {
+			i, k = i+1, 0
+		}
+		return sum[i] + float64(mag[i])*float64(k)*(1.0/unitsPerSample)
+	}
 	a := d.area(from)
-	for k := range bits {
+	for n := range bits {
 		// A one is a pulse in the first half of the bit, a zero in the second.
-		mid, end := d.area(from+6), d.area(from+12)
-		bits[k] = float32(2*mid - a - end)
+		mid := next()
+		end := next()
+		bits[n] = float32(2*mid - a - end)
 		a = end
-		from += unitsPerBit
 	}
 }
 
-func pack(bits []float32) []byte {
-	m := make([]byte, len(bits)/8)
-	for i, b := range bits {
-		if b > 0 {
-			m[i/8] |= 0x80 >> (i % 8)
+// pack writes the bits into m. Noise makes ones and zeros at random, which no
+// processor can foresee, so there is no branch here.
+func pack(m []byte, bits []float32) []byte {
+	m = m[:len(bits)/8]
+	for i := range m {
+		v := uint32(0)
+		for _, b := range (*[8]float32)(bits[8*i:]) {
+			u := math.Float32bits(b)
+			v = v<<1 | (^u&-u)>>31 // above zero
 		}
+		m[i] = byte(v)
 	}
 	return m
 }
@@ -250,7 +289,16 @@ func (d *Demod) trusted(addr uint32) bool {
 }
 
 func (d *Demod) accept(bits []float32, df int) (Frame, bool) {
-	m := pack(bits)
+	f, ok := d.check(bits, df)
+	if ok {
+		f.Data = slices.Clone(f.Data)
+	}
+	return f, ok
+}
+
+// check is accept, but the data of its frame are only lent.
+func (d *Demod) check(bits []float32, df int) (Frame, bool) {
+	m := pack(d.msg[:], bits)
 	r := residual(m)
 	addr := uint32(m[1])<<16 | uint32(m[2])<<8 | uint32(m[3])
 	switch df {

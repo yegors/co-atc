@@ -146,6 +146,10 @@ function surface(l, z, x, y) {
 
 /* ---- loading ---- */
 
+// Called when a tile or picture has come and the map should be drawn again.
+let news = () => {};
+export const onNews = fn => { news = fn; };
+
 let template;
 async function address() {
   const r = await fetch(SOURCE);
@@ -195,13 +199,14 @@ export class Tiles {
       t.layers = layers;
     } catch {
       template = undefined;
-      setTimeout(() => this.data.map.delete(key), 15000); // try again later
-    } finally { this.busy--; }
+      setTimeout(() => { this.data.map.delete(key); news(); }, 15000); // try again later
+    } finally { this.busy--; news(); }
   }
   image(z, x, y) {
     const key = `${z}/${x}/${y}`;
     let i = this.images.get(key);
-    if (i || this.painted > 2) return i; // a few per frame keeps panning smooth
+    if (i) return i;
+    if (this.painted > 2) { news(); return i; } // a few per frame keeps panning smooth
     const up = Math.max(0, z - MAX), f = 2 ** up, t = this.source(z - up, Math.floor(x / f), Math.floor(y / f));
     if (!t?.layers) return null;
     this.painted++;
@@ -253,7 +258,7 @@ export class Pictures {
     const img = new Image();
     this.busy++;
     img.onload = () => {
-      this.busy--;
+      this.busy--; news();
       if (!night) { t.image = img; return; }
       const c = document.createElement('canvas');
       c.width = img.width; c.height = img.height;
@@ -262,7 +267,7 @@ export class Pictures {
       g.drawImage(img, 0, 0);
       t.image = c;
     };
-    img.onerror = () => { this.busy--; t.none = true; };
+    img.onerror = () => { this.busy--; t.none = true; news(); };
     img.src = this.src.url(z, x, y);
     return t;
   }

@@ -195,11 +195,11 @@ Kept for 7 days.
 | `receiver` | a channel opens or closes |
 | `voices` | 10 times a second while anyone speaks: `id`, `loud`, `snr`, `offset`, `antennas`, `since` (when this speaker began), and as far as known `tx`, `role`, `from`, `from_name`, `how` as above |
 | `datalink` | an aircraft text was received |
-| `receivers`, `radios` | 4 times a second, once a second |
+| `receivers`, `radios` | once a second, and `receivers` at once when a channel is added, changed or removed |
 | `gear` | the list of equipment was changed |
 | `status`, `weather`, `area`, `settings` | on change; `status` every 2 s |
 
-`WS /api/radios/{id}/spectrum`: binary, little-endian, 20 per second. `float64` lowest and highest frequency shown, centre and rate of the radio; `uint32` n; n bins (up to 2048) of the part shown; 512 bins of the whole window. A bin is one byte: dBFS = value/2 - 140. Send `{"lo":118e6,"hi":119e6}` to zoom, zeros for everything. The finest bin is 500 Hz; for more, take `/api/iq` at a low rate.
+`WS /api/radios/{id}/spectrum`: binary, little-endian, 20 per second. `float64` lowest and highest frequency shown, centre and rate of the radio; `uint32` n; n bins (up to 2048) of the part shown; 512 bins of the whole window. A bin is one byte: dBFS = value/2 - 140. Send `{"lo":118e6,"hi":119e6}` to zoom, zeros for everything. With `?bins=0` n is 0 and only the 512 bins of the whole window come. The finest bin is 500 Hz; for more, take `/api/iq` at a low rate.
 
 ## Settings
 

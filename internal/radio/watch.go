@@ -68,7 +68,7 @@ func (m *Manager) watch(ctx context.Context, only string, freq uint64, rate uint
 				}})
 				source(best.ID)
 			default:
-				remove = best.addBand(&bandTap{freq: float64(freq), rate: int(rate), pass: width, fn: func(iq []complex64) { fn(iq, r.at) }})
+				remove = best.addBand(&bandTap{freq: float64(freq), rate: int(rate), pass: width, fn: fn})
 				source(best.ID)
 			}
 		}

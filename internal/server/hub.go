@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"sync"
 	"sync/atomic"
+
+	"github.com/gorilla/websocket"
 )
 
 type message struct {
@@ -13,8 +15,8 @@ type message struct {
 
 // watcher is one live client with its own queue.
 type watcher struct {
-	ch   chan []byte
-	lost atomic.Bool // events were skipped; the client needs a new snapshot
+	ch   chan *websocket.PreparedMessage // packed once for all clients
+	lost atomic.Bool                     // events were skipped; the client needs a new snapshot
 }
 
 // hub fans events out to live clients. A client that falls behind loses its
@@ -28,7 +30,7 @@ type hub struct {
 func newHub() *hub { return &hub{subs: map[*watcher]struct{}{}} }
 
 func (h *hub) subscribe() *watcher {
-	w := &watcher{ch: make(chan []byte, 128)}
+	w := &watcher{ch: make(chan *websocket.PreparedMessage, 128)}
 	w.lost.Store(true)
 	w.ch <- nil // wake it for the first snapshot
 	h.mu.Lock()
@@ -53,7 +55,11 @@ func (h *hub) publish(kind string, data any) {
 	if !h.watched() {
 		return
 	}
-	b, err := json.Marshal(message{kind, data})
+	text, err := json.Marshal(message{kind, data})
+	if err != nil {
+		return
+	}
+	b, err := websocket.NewPreparedMessage(websocket.TextMessage, text)
 	if err != nil {
 		return
 	}

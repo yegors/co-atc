@@ -219,6 +219,11 @@ func (d *airspy) Close() error {
 // little-endian words.
 func unpack12(dst []float32, raw []byte) int {
 	n := 0
+	if k := len(raw)/12 - 1; fast && k > 0 { // it reads four bytes ahead
+		_ = dst[:8*k]
+		unpackBlocks(&dst[0], &raw[0], k)
+		raw, n = raw[12*k:], 8*k
+	}
 	for len(raw) >= 12 {
 		a := uint64(binary.LittleEndian.Uint32(raw))
 		b := uint64(binary.LittleEndian.Uint32(raw[4:]))
@@ -285,6 +290,15 @@ func (r *realToIQ) process(dst []complex64, x []float32) []complex64 {
 		r.odd = append(make([]float32, 0, hist+n), r.odd[:hist]...)
 	}
 	even, odd := r.even[:hist+n], r.odd[:hist+n]
+	out := dst[:n]
+	t := &r.taps
+	if fast && !r.negative && n%8 == 0 && n > 0 {
+		splitBlocks(&even[hist], &odd[hist], &x[0], n/8)
+		halfBlocks(&out[0], &even[half], &odd[0], &t[0], n/8)
+		copy(even[:hist], even[n:])
+		copy(odd[:hist], odd[n:])
+		return out
+	}
 	sign := float32(1)
 	if r.negative {
 		sign = -1
@@ -295,8 +309,6 @@ func (r *realToIQ) process(dst []complex64, x []float32) []complex64 {
 		sign = -sign
 	}
 	r.negative = sign < 0
-	out := dst[:n]
-	t := &r.taps
 	for i := range out {
 		// Centre of the FIR lies between odd[c-1] and odd[c], which is the
 		// instant of even sample c. Written out, it runs more than twice as

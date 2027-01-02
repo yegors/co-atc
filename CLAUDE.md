@@ -17,7 +17,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 | Path | Job |
 |---|---|
 | `internal/usb`, `internal/sdr` | Linux USB access; one driver per radio |
-| `internal/dsp` | FFT, channelizer, demodulators, squelch |
+| `internal/dsp` | FFT, channelizer, demodulators, squelch. `simd_amd64.s` holds the inner loops for AVX2 (also in `internal/sdr`); `simd_other.go` and the plain loops beside each call serve every other processor |
 | `internal/radio` | device manager, receivers, spectrum, raw IQ, recordings, sample clock, rtl_tcp; placing radios locked to the airband (`arrange`, `ears`), adding up antennas |
 | `internal/vdl2`, `internal/rds`, `internal/beacon` | aircraft texts; FM station text; VOR and ILS |
 | `internal/satcom` | L-band: Inmarsat aircraft data and ship broadcasts, Iridium ring alerts, GPS strength, finding carriers |
@@ -46,6 +46,8 @@ The web files are built into the binary, so UI changes need a build too. There i
 - Receive only. No transmit code; bias tee is off by default; never turn it on without the user.
 - Radios page: every element has one place. Top is where (frequencies), right is which radio, its signal and the sound, middle is what (receiver, view). A choice in one updates the others; background events never switch the view.
 - Do not copy code from GPL projects. Credit ideas in a comment and in CREDITS.md.
+- Speed: every loop in assembly has a plain Go twin and a test that compares them. Changes to the signal path are checked with `REPLAY=dir OUT=dir go test -run TestReplay -v ./internal/radio` on raw recordings, before and after: same channels open, sound the same to 1 bit of 16. Format in `replay_test.go`.
+- Interface: draw through `frames` or `soon` in `util.js`, never with an endless `requestAnimationFrame`. They keep one beat and stop when the view is hidden. What stands still on the map belongs in `ground` (set `map.stale` when it changes). Bars that move often use `transform`, without a transition: `width` lays out the whole page at every picture.
 - No runtime dependencies on other programs, CDNs or config files.
 - Never return an API key from the API, print it or log it. `configs/config.toml` is from the old version and holds real keys.
 - Do not spend the user's OpenAI credit for testing: use a stand-in server, as the tests do.

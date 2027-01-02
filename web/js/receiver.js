@@ -1,7 +1,7 @@
 // The receiver: the spectrum of the selected radio and a VFO on it. On a saved
 // channel the controls are those of the channel, anywhere else the VFO has
 // settings and a sound of its own.
-import { $, el, icon, text, api, mhz, toast, store, num } from './util.js';
+import { $, el, icon, text, api, mhz, toast, store, num, frames } from './util.js';
 import { state, on, emit } from './live.js';
 import { audio } from './audio.js';
 import { Scope, Channel, Meter, sound, palettes, bands, bandAt } from './waterfall.js';
@@ -421,11 +421,7 @@ function drawDisplay() { const o = style(); $('d-auto').checked = o.auto; $('d-s
 
 let held = 0, heldAt = 0;
 function meters() {
-  requestAnimationFrame(meters);
-  if (!active || document.hidden) return;
   const t = performance.now();
-  if (t - (meters.last || 0) < 45) return;
-  meters.last = t;
   const d = dial(), l = meter.now, on = l?.carrier, snr = on ? Math.max(0, l.snr) : 0;
   if (!d || adsb(current() || {})) return;
   if (snr >= held || t - heldAt > 1500) { held = snr; heldAt = t; }
@@ -496,5 +492,5 @@ export function start() {
   on('receivers receiver listening taping', () => { if (active) drawDial(); });
   let was = 0;
   setInterval(() => { if (active && (audio.taping || scope.late || was)) { was = scope.late; scope.dirty = true; drawDial(); } }, 500);
-  requestAnimationFrame(meters);
+  frames(50, () => active, meters);
 }

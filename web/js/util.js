@@ -77,6 +77,45 @@ export function sync(parent, items, key, make, update) {
   have.forEach(n => n.remove());
 }
 
+// Everything that draws keeps to one beat, twenty a second, so that the browser
+// puts the page together once for all of it and not once for each.
+const BEAT = 50;
+const beat = ms => { const t = performance.now(); return ms < BEAT ? Math.max(0, ms - 8) : Math.ceil((t + ms - 25) / BEAT) * BEAT - t; };
+let waiting = null;
+// soon calls fn on the next beat.
+export function soon(fn) {
+  if (waiting) { waiting.add(fn); return; }
+  waiting = new Set([fn]);
+  setTimeout(() => requestAnimationFrame(() => { const all = waiting; waiting = null; for (const f of all) f(); }), beat(BEAT));
+}
+// frames calls fn(time) about every gap milliseconds while on() holds and the
+// page is seen. In between nothing runs, so a hidden view costs nothing. gap
+// may be a function. What it returns draws at the next chance, for things the
+// hand moves.
+export function frames(gap, on, fn) {
+  let timer = 0, asked = false;
+  const wait = ms => { clearTimeout(timer); timer = setTimeout(ask, ms); };
+  const ask = () => {
+    if (asked) return;
+    if (document.hidden || !on()) { wait(150); return; }
+    asked = true;
+    requestAnimationFrame(t => { asked = false; wait(beat(typeof gap === 'function' ? gap() : gap)); fn(t); });
+  };
+  wait(0);
+  return ask;
+}
+// level is the value below which k of these bytes lie.
+export function level(bytes, k) {
+  const n = new Uint32Array(256);
+  for (let i = 0; i < bytes.length; i++) n[bytes[i]]++;
+  let v = 0;
+  for (let sum = n[0]; sum <= k && v < 255;) sum += n[++v];
+  return v;
+}
+
+// put and mark change a property or an attribute only when needed.
+export const put = (n, k, v) => { if (n[k] !== v) n[k] = v; };
+export const mark = (n, k, v) => { if (n.getAttribute(k) !== String(v)) n.setAttribute(k, v); };
 // text changes a node only when needed, which keeps selections alive.
 export const text = (n, s) => { if (n.textContent !== s) n.textContent = s; };
 
