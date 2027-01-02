@@ -288,7 +288,7 @@ func (v *Voice) gate() {
 // of the surrounding bins, so neighbouring transmissions, and a carrier that
 // never stops, do not disturb it.
 type NoiseMeter struct {
-	acc   []float64
+	acc   []float32
 	count int
 }
 
@@ -299,26 +299,28 @@ const (
 
 // Add accumulates one frame; it returns an estimate about every 100 ms.
 func (n *NoiseMeter) Add(x []complex64, rate int, offset float64) (perHz float64, ok bool) {
+	const side = noiseSpan - noiseGuard
 	if n.acc == nil {
-		n.acc = make([]float64, 2*(noiseSpan-noiseGuard))
+		n.acc = make([]float32, 2*side)
 	}
-	c, j := int(math.Round(offset/BinHz)), 0
-	for d := -noiseSpan + 1; d < noiseSpan; d++ {
-		if d > -noiseGuard && d < noiseGuard {
-			continue
-		}
-		if j < len(n.acc) {
-			k := ((c+d)%len(x) + len(x)) % len(x)
-			n.acc[j] += float64(real(x[k])*real(x[k]) + imag(x[k])*imag(x[k]))
-			j++
-		}
-	}
+	c := int(math.Round(offset / BinHz))
+	around(n.acc[:side], x, c-noiseSpan+1)
+	around(n.acc[side:], x, c+noiseGuard)
 	if n.count++; n.count < 25 {
 		return 0, false
 	}
-	slices.Sort(n.acc[:j])
-	med := n.acc[j/2] / float64(n.count)
+	slices.Sort(n.acc)
+	med := float64(n.acc[side]) / float64(n.count)
 	clear(n.acc)
 	n.count = 0
 	return med / float64(len(x)) / float64(rate), true
+}
+
+// around adds the power of the bins from number k on, going round the end.
+func around(acc []float32, x []complex64, k int) {
+	for k = (k%len(x) + len(x)) % len(x); len(acc) > 0; k = 0 {
+		m := min(len(acc), len(x)-k)
+		AddPower(acc[:m], x[k:k+m])
+		acc = acc[m:]
+	}
 }

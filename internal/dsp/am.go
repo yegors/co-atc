@@ -1,6 +1,9 @@
 package dsp
 
-import "math"
+import (
+	"math"
+	"sync"
+)
 
 // An AM transmitter sends its carrier all the time and the speech twice, once
 // on each side of it. A receiver that knows the exact phase of the carrier
@@ -21,8 +24,9 @@ import "math"
 const (
 	seekSize  = 512 // samples in one look at the spectrum: 32 ms
 	seekLimit = 3500.0
-	refHalf   = 3  // milliseconds of carrier to each side for its phase
-	ampHalf   = 12 // and before, for its amplitude, which must not follow the speech
+	seekSide  = int(seekLimit*seekSize/AudioRate) + 1 // bins looked at to each side, and a neighbour for the last
+	refHalf   = 3                                     // milliseconds of carrier to each side for its phase
+	ampHalf   = 12                                    // and before, for its amplitude, which must not follow the speech
 	msLen     = AudioRate / 1000
 	selTaps   = 63
 )
@@ -45,13 +49,12 @@ type Soft struct {
 type Detector struct {
 	sel    *FIR
 	fft    *FFT
-	win    []float32
-	gain   float64 // sum of the window, squared
-	enbw   float64 // of one bin, hertz
-	perHz  float64 // noise density
-	in     []complex64
-	x      []complex64
-	pow    []float64
+	gain   float64     // sum of the window, squared
+	enbw   float64     // of one bin, hertz
+	band   float64     // noise bandwidth of sel, hertz
+	perHz  float64     // noise density
+	past   []complex64 // what came in, the last seekSize samples of it at the end
+	pow    []float64   // around the middle of the channel
 	step   int
 	offset float64
 	cn0    float64
@@ -71,17 +74,16 @@ type Detector struct {
 func NewDetector(width float64) *Detector {
 	f, _ := NewFFT(seekSize)
 	d := &Detector{sel: NewFIR(Lowpass(selTaps, math.Min(width/2/AudioRate, 0.46))), fft: f, osc: 1,
-		in: make([]complex64, seekSize), x: make([]complex64, seekSize), pow: make([]float64, seekSize),
+		past: make([]complex64, seekSize, 2*seekSize), pow: make([]float64, 2*seekSide+1),
 		hist: make([]complex64, (refHalf+2)*msLen), late: make([]float32, (DetectorDelay-seekSize/2)/msLen), lateHz: make([]float32, (DetectorDelay-seekSize/2)/msLen)}
 	sq := 0.0
-	for i := range seekSize {
-		w := .5 - .5*math.Cos(2*math.Pi*(float64(i)+.5)/seekSize)
-		d.win = append(d.win, float32(w))
-		d.gain += w
-		sq += w * w
+	for _, w := range seekWin {
+		d.gain += float64(real(w))
+		sq += float64(real(w)) * float64(real(w))
 	}
 	d.gain *= d.gain
 	d.enbw = sq / d.gain * AudioRate
+	d.band = d.sel.NoiseBandwidth() * AudioRate
 	sum := 0.0
 	for i := range d.taps {
 		d.taps[i] = .5 + .5*math.Cos(math.Pi*float64(i-refHalf)/(refHalf+1))
@@ -93,29 +95,45 @@ func NewDetector(width float64) *Detector {
 	return d
 }
 
+// seekWin is a Hann window, each factor twice.
+var seekWin = func() (w []complex64) {
+	for i := range seekSize {
+		v := float32(.5 - .5*math.Cos(2*math.Pi*(float64(i)+.5)/seekSize))
+		w = append(w, complex(v, v))
+	}
+	return w
+}()
+
+// seekSpare are buffers for seek, which hundreds of channels do in turn.
+var seekSpare = sync.Pool{New: func() any { return new([2][seekSize]complex64) }}
+
 // SetNoise sets the noise power per hertz measured beside the channel.
 func (d *Detector) SetNoise(perHz float64) { d.perHz = perHz }
 
 // seek finds the carrier: the strongest line near the middle of the channel.
-func (d *Detector) seek() {
-	for i, w := range d.win {
-		d.x[i] = d.in[i] * complex(w, 0)
-	}
-	d.fft.Forward(d.x)
-	for i, v := range d.x {
-		p := float64(real(v)*real(v)+imag(v)*imag(v)) / d.gain
-		d.pow[i] += (p - d.pow[i]) * .5
-	}
-	const lim = int(seekLimit * seekSize / AudioRate)
-	best := 0
-	for k := -lim; k <= lim; k++ {
-		if d.pow[(k+seekSize)%seekSize] > d.pow[(best+seekSize)%seekSize] {
-			best = k
+func (d *Detector) seek(in []complex64) {
+	spare := seekSpare.Get().(*[2][seekSize]complex64)
+	defer seekSpare.Put(spare)
+	x, spec := spare[0][:], spare[1][:]
+	window(x, in, seekWin)
+	d.fft.From(spec, x)
+	scale := 1 / d.gain
+	smooth := func(pow []float64, spec []complex64) {
+		for i, v := range spec[:len(pow)] {
+			p := float64(real(v)*real(v)+imag(v)*imag(v)) * scale
+			pow[i] += (p - pow[i]) * .5
 		}
 	}
-	at := func(k int) float64 { return d.pow[(k+2*seekSize)%seekSize] }
+	smooth(d.pow[:seekSide], spec[seekSize-seekSide:])
+	smooth(d.pow[seekSide:], spec)
+	best, peak := 0, d.pow[seekSide]
+	for i, p := range d.pow[1 : len(d.pow)-1] {
+		if p > peak {
+			best, peak = i+1-seekSide, p
+		}
+	}
+	at := func(k int) float64 { return d.pow[seekSide+k] }
 	noise := d.perHz * d.enbw
-	peak := at(best)
 	if noise <= 0 || peak < 8*noise {
 		d.cn0 = 0
 		return
@@ -139,10 +157,13 @@ func (d *Detector) seek() {
 
 // Process takes and returns one millisecond.
 func (d *Detector) Process(z []complex64, out *Soft) {
-	copy(d.in, d.in[msLen:])
-	copy(d.in[seekSize-msLen:], z)
+	if len(d.past)+msLen > cap(d.past) { // now and then, not every time
+		d.past = d.past[:copy(d.past, d.past[len(d.past)-seekSize:])]
+	}
+	d.past = append(d.past, z[:msLen]...)
+	in := d.past[len(d.past)-seekSize:]
 	if d.step++; d.step&3 == 0 {
-		d.seek()
+		d.seek(in)
 	}
 	copy(d.late, d.late[1:])
 	d.late[len(d.late)-1] = float32(d.cn0)
@@ -150,7 +171,7 @@ func (d *Detector) Process(z []complex64, out *Soft) {
 	d.lateHz[len(d.lateHz)-1] = float32(d.offset)
 
 	// The signal in the middle of what seek has looked at.
-	d.mixed = spin(d.in[seekSize/2-msLen:seekSize/2], &d.osc, turn(-d.offset/AudioRate), d.mixed[:0])
+	d.mixed = spin(in[seekSize/2-msLen:seekSize/2], &d.osc, turn(-d.offset/AudioRate), d.mixed[:0])
 	f := d.sel.Process(d.mixed)
 	copy(d.hist, d.hist[msLen:])
 	copy(d.hist[len(d.hist)-msLen:], f)
@@ -180,7 +201,7 @@ func (d *Detector) Process(z []complex64, out *Soft) {
 		} else {
 			r = d.ref[1]*complex(1.5-k, 0) + d.ref[2]*complex(k-.5, 0)
 		}
-		a := math.Hypot(real(r), imag(r)) + 1e-15
+		a := math.Sqrt(real(r)*real(r)+imag(r)*imag(r)) + 1e-15
 		re, im := float64(real(v)), float64(imag(v))
 		mags[i] = (re*real(r) + im*imag(r)) / a
 		mean += mags[i] / msLen
@@ -208,12 +229,12 @@ func (d *Detector) Process(z []complex64, out *Soft) {
 	if mean < .45*d.long {
 		out.CN0 = 0
 	}
-	out.Power = float32(math.Max(d.perHz*d.sel.NoiseBandwidth()*AudioRate/2, 1e-18))
+	out.Power = float32(math.Max(d.perHz*d.band/2, 1e-18))
 }
 
 // Levels returns signal and noise in the filter, dBFS.
 func (d *Detector) Levels() (signal, noise float64) {
-	return db(d.power), db(d.perHz * d.sel.NoiseBandwidth() * AudioRate)
+	return db(d.power), db(d.perHz * d.band)
 }
 
 // Offset is the last measured distance of the carrier from the channel, hertz.
@@ -256,11 +277,13 @@ func (f *Feed) Write(s *Soft, sec float64) {
 		f.first += (first - f.first) * .02
 	}
 	for i := range s.Voice {
-		f.buf[f.n%feedLen] = feedSample{s.Voice[i], s.Noise[i], s.Carrier, s.Power, s.CN0, s.Hz}
+		f.buf[f.n&(feedLen-1)] = feedSample{s.Voice[i], s.Noise[i], s.Carrier, s.Power, s.CN0, s.Hz}
 		f.n++
 	}
 	f.CN0 = float64(s.CN0)
 }
+
+func (f *Feed) at(k int64) *feedSample { return &f.buf[k&(feedLen-1)] }
 
 // read interpolates one millisecond that begins at sec.
 func (f *Feed) read(sec float64, out *Soft) bool {
@@ -272,11 +295,12 @@ func (f *Feed) read(sec float64, out *Soft) bool {
 	t := float32(p - lo)
 	// Cubic interpolation through four samples.
 	w0, w1, w2, w3 := -t*(t-1)*(t-2)/6, (t+1)*(t-1)*(t-2)/2, -(t+1)*t*(t-2)/2, (t+1)*t*(t-1)/6
+	a, b, c := f.at(int64(lo)-1), f.at(int64(lo)), f.at(int64(lo)+1)
 	for i := range out.Voice {
-		k := int64(lo) + int64(i)
-		a, b, c, d := &f.buf[(k-1)%feedLen], &f.buf[k%feedLen], &f.buf[(k+1)%feedLen], &f.buf[(k+2)%feedLen]
+		d := f.at(int64(lo) + int64(i) + 2)
 		out.Voice[i] = w0*a.v + w1*b.v + w2*c.v + w3*d.v
 		out.Noise[i] = w0*a.q + w1*b.q + w2*c.q + w3*d.q
+		a, b, c = b, c, d
 	}
 	m := &f.buf[(int64(lo)+msLen/2)%feedLen]
 	out.Carrier, out.Power, out.CN0, out.Hz = m.a, m.p, m.c, m.h

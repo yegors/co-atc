@@ -4,6 +4,8 @@ import (
 	"math"
 	"sync"
 	"time"
+
+	"github.com/yegors/co-atc/internal/dsp"
 )
 
 // Spectrum is one display frame: power per bin in dB relative to full scale,
@@ -28,6 +30,7 @@ type View struct {
 	ch     chan Spectrum
 	s      *spectrum
 	lo, hi float64 // 0 = everything
+	coarse bool    // only the overview is wanted
 }
 
 // Zoom selects a range in hertz; lo >= hi shows everything.
@@ -35,6 +38,13 @@ func (v *View) Zoom(lo, hi float64) {
 	v.s.mu.Lock()
 	defer v.s.mu.Unlock()
 	v.lo, v.hi = lo, hi
+}
+
+// Coarse leaves out the fine bins: only the overview of the window is sent.
+func (v *View) Coarse() {
+	v.s.mu.Lock()
+	defer v.s.mu.Unlock()
+	v.coarse = true
 }
 
 func (v *View) Close() {
@@ -66,13 +76,19 @@ func (s *spectrum) subscribe() *View {
 // reduce turns the bins from a to b of the accumulator into at most w levels.
 func (s *spectrum) reduce(a, b, w int, scale float64) []uint8 {
 	n := len(s.acc)
+	half := n / 2
 	w = max(1, min(w, b-a))
 	out := make([]uint8, w)
 	for i := range out {
-		// The strongest bin in each column keeps narrow signals visible.
+		// The strongest bin in each column keeps narrow signals visible. The
+		// transform begins with the middle of the window.
+		lo, hi := a+i*(b-a)/w, a+(i+1)*(b-a)/w
 		var peak float32
-		for k := a + i*(b-a)/w; k < a+(i+1)*(b-a)/w; k++ {
-			peak = max(peak, s.acc[(k+n/2)%n])
+		if lo < n-half {
+			peak = dsp.Max(s.acc[lo+half : min(hi+half, n)])
+		}
+		if hi > n-half {
+			peak = max(peak, dsp.Max(s.acc[max(lo+half-n, 0):hi+half-n]))
 		}
 		db := 10 * math.Log10(float64(peak)*scale+1e-20)
 		out[i] = uint8(max(0, min(255, (db+140)*2)))
@@ -95,19 +111,7 @@ func (s *spectrum) add(x []complex64, center uint64, rate uint32, skew float64) 
 	if s.count == 0 {
 		clear(s.acc)
 	}
-	// A Hann window is a three-tap filter across the bins, so the window can
-	// be applied after the transform the channelizer has already done.
-	prev, cur := x[n-1], x[0]
-	for i := 0; i < n; i++ {
-		next := x[0]
-		if i+1 < n {
-			next = x[i+1]
-		}
-		re := 0.5*real(cur) - 0.25*(real(prev)+real(next))
-		im := 0.5*imag(cur) - 0.25*(imag(prev)+imag(next))
-		s.acc[i] += re*re + im*im
-		prev, cur = cur, next
-	}
+	dsp.AddHann(s.acc, x)
 	s.count++
 	now := time.Now()
 	if now.Sub(s.last) < spectrumPeriod {
@@ -127,7 +131,10 @@ func (s *spectrum) add(x []complex64, center uint64, rate uint32, skew float64) 
 				a, b = 0, n
 			}
 		}
-		out := Spectrum{Lo: bottom + float64(a)*bin, Hi: bottom + float64(b)*bin, Center: center, Rate: rate, Bins: s.reduce(a, b, spectrumBins, scale), Overview: overview}
+		out := Spectrum{Lo: bottom + float64(a)*bin, Hi: bottom + float64(b)*bin, Center: center, Rate: rate, Overview: overview}
+		if !v.coarse {
+			out.Bins = s.reduce(a, b, spectrumBins, scale)
+		}
 		select {
 		case v.ch <- out:
 		default: // a slow viewer skips frames

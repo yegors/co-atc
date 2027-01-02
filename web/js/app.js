@@ -1,6 +1,6 @@
 // Entry point: navigation, the top bar and the keyboard.
 import { $, el, icon, text, store, typing } from './util.js';
-import { state, on, start, now, realNow, choose, filter, filterKeys, setFilter } from './live.js';
+import { state, on, emit, start, now, realNow, choose, filter, filterKeys, setFilter } from './live.js';
 import * as scope from './scope.js';
 import * as traffic from './traffic.js';
 import * as flight from './flight.js';
@@ -25,6 +25,7 @@ function show(v) {
   for (const b of $('nav').children) b.setAttribute('aria-current', b.dataset.key === v ? 'page' : 'false');
   radios.show(v === 'radios');
   settings.show(v === 'settings');
+  emit('view', v);
 }
 for (const [k, [label, i]] of Object.entries(views)) $('nav').append(el('a', { href: '#' + k, 'data-key': k, title: label }, icon(i), el('span', {}, label)));
 addEventListener('hashchange', () => show(location.hash.slice(1)));
@@ -75,6 +76,7 @@ addEventListener('keydown', e => {
   // Buttons keep Space and Enter; Tab moves the focus unless the scope has it.
   const free = e.target === document.body || e.target.tagName === 'CANVAS';
   if (e.key === 'Tab' && !free || (e.key === ' ' || e.key === 'Enter') && !free) return;
+  if (e.key === 'Escape' && view() !== 'airspace' && wx.closeWx()) return;
   if (view() === 'radios') { radios.key(e); return; }
   if (view() !== 'airspace') return;
   if (e.key === ' ') { if (assistant.enabled()) { e.preventDefault(); if (!e.repeat) assistant.talk(); } return; }

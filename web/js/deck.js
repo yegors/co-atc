@@ -15,7 +15,13 @@ const unread = {}, units = () => {
   return [...g, ...(free.length ? [['Receiver', free]] : [])];
 };
 export const short = hz => mhz(hz).replace(/0$/, '');
-const snr = r => Math.max(0, r.signal - r.noise);
+let heights = new Map(); // SNR of the open channels, ten times a second
+const snr = r => Math.max(0, heights.get(r.id) ?? r.signal - r.noise);
+const fill = (n, r) => { const v = r ? Math.round(Math.min(100, snr(r) * 2.5)) / 100 : 0; if (n.level !== v) n.style.transform = `scaleX(${n.level = v})`; };
+function meters() {
+  if (document.body.dataset.view === 'airspace') for (const n of $('units').children) fill(n.querySelector('.meter i'), n.list.filter(r => r.open).sort((a, b) => snr(b) - snr(a))[0]);
+  if (open) for (const n of $('comms-channels').children) { const r = state.receivers.find(x => x.id === +n.dataset.key); fill(n.querySelector('.meter i'), r?.open && r); }
+}
 
 function unit() {
   const n = el('section', { class: 'unit' },
@@ -43,7 +49,7 @@ function draw() {
     const who = talking && chat.onChannel.get(talking.id);
     text(what.children[1], who?.role ? (who.role === 'atc' ? 'ATC speaking' : `${who.from_name || 'Aircraft'} speaking`) : !list.some(r => r.source) ? 'off air' : on.length === 0 ? 'muted' : on.length === list.length ? `${list.length} channels` : `${on.length} of ${list.length} channels`);
     text(freq, recent ? short(recent.freq) : '');
-    meter.firstChild.style.width = `${talking ? Math.min(100, snr(talking) * 2.5) : 0}%`;
+    fill(meter.firstChild, talking);
     text(since, talking ? 'RX' : recent?.last_heard ? ago(realNow() - seconds(recent.last_heard)).replace(' min', 'm').replace(' ', '') : '–');
     const e = n.children[1].lastChild;
     e.hidden = !unread[g];
@@ -78,7 +84,7 @@ function drawPanel() {
     n.classList.toggle('open', r.open); n.classList.toggle('off', !r.source);
     if (b.on !== live) { b.on = live; b.replaceChildren(icon(live ? 'sound' : 'mute')); b.setAttribute('aria-pressed', live); b.setAttribute('aria-label', live ? 'Mute' : 'Listen'); }
     text(n.children[1], mhz(r.freq)); text(n.children[2], r.source ? r.name : `${r.name}, no radio covers it`);
-    n.children[3].firstChild.style.width = `${r.open ? Math.min(100, snr(r) * 2.5) : 0}%`;
+    fill(n.children[3].firstChild, r.open && r);
   });
 }
 
@@ -93,6 +99,7 @@ function drawLog() {
 
 export function start() {
   on('pop', who => { if (who !== 'comms' && open) toggle(open); });
+  on('voices', list => { heights = new Map(list.map(v => [v.id, v.snr])); meters(); });
   on('receivers receiver listening', () => { draw(); drawPanel(); });
   on('online', async () => { if (!state.online) return; try { for (const t of await (await fetch('/api/transmissions?limit=300')).json()) said.set(t.id, t); drawLog(); } catch { /* later */ } });
   on('clip talking', drawLog); on('talking', draw);

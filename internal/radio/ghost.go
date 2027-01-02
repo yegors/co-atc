@@ -19,7 +19,7 @@ import (
 // stronger one, and its mirror image on the other side of that is as strong as
 // itself. Nothing has to be known about the stations.
 type ghosts struct {
-	acc   []float64
+	acc   []float32
 	count int
 	peaks []line
 	known []spacing
@@ -50,22 +50,12 @@ const (
 func (g *ghosts) add(x []complex64) bool {
 	n := len(x)
 	if len(g.acc) != n {
-		g.acc, g.count = make([]float64, n), 0
+		g.acc, g.count = make([]float32, n), 0
 	}
 	if g.count == 0 {
 		clear(g.acc)
 	}
-	prev, cur := x[n-1], x[0]
-	for i := range x { // a Hann window, see spectrum.add
-		next := x[0]
-		if i+1 < n {
-			next = x[i+1]
-		}
-		re := 0.5*real(cur) - 0.25*(real(prev)+real(next))
-		im := 0.5*imag(cur) - 0.25*(imag(prev)+imag(next))
-		g.acc[i] += float64(re*re + im*im)
-		prev, cur = cur, next
-	}
+	dsp.AddHann(g.acc, x)
 	if g.count++; g.count < ghostLooks {
 		return false
 	}
@@ -101,7 +91,17 @@ func (g *ghosts) find() {
 
 func db2p(db float64) float64 { return math.Pow(10, db/10) }
 
-func (g *ghosts) at(k int) float64 { n := len(g.acc); return g.acc[(k%n+n)%n] }
+// at is the power of the bin k places from the centre.
+func (g *ghosts) at(k int) float64 {
+	n := len(g.acc)
+	if k < 0 {
+		k += n
+	}
+	if uint(k) >= uint(n) {
+		k = (k%n + n) % n
+	}
+	return float64(g.acc[k])
+}
 
 // floor is the noise in a bin near k.
 func (g *ghosts) floor(k int) float64 {

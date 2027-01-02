@@ -1,6 +1,6 @@
 // The airband console: one row of fixed height for every saved channel, with
 // its last minutes, and the details of the selected one on the right.
-import { $, el, icon, sync, text, api, mhz, ago, store } from './util.js';
+import { $, el, icon, sync, text, api, mhz, ago, store, frames, put, mark } from './util.js';
 import { state, on, realNow, seconds } from './live.js';
 import { audio } from './audio.js';
 import { said } from './deck.js';
@@ -12,7 +12,7 @@ import { badge, edit, tuneTo, title, saved } from './radios.js';
 
 const MONO = '"B612 Mono", ui-monospace, monospace', ROW = 28, NOW = 34;
 const live = new Map(); // receiver → { since, at, shape, snr, offset, antennas, end }
-let active = false, span = store('river') || 180, spots = [], hover = null, chosen = store('channel'), only = store('ab-only') || 'All', set = store('ab-set') || '', order = store('ab-order') || 'freq';
+let active = false, span = store('river') || 180, spots = [], hover = null, chosen = store('channel'), rows = [], only = store('ab-only') || 'All', set = store('ab-set') || '', order = store('ab-order') || 'freq';
 
 /* ---- who is transmitting ---- */
 
@@ -43,7 +43,15 @@ export const onAir = id => { const s = live.get(id); return s && !s.end ? s : nu
 
 /* ---- rows ---- */
 
-export const lastHeard = r => r.last_heard ? seconds(r.last_heard) : Math.max(0, ...[...said.values()].filter(t => t.receiver === r.id).map(t => seconds(t.at) + t.seconds));
+let ends = new Map(), endsAt = -1e9; // when each channel was last heard, from the log
+export function lastHeard(r) {
+  if (r.last_heard) return seconds(r.last_heard);
+  if (performance.now() - endsAt > 200) {
+    ends = new Map(); endsAt = performance.now();
+    for (const t of said.values()) ends.set(t.receiver, Math.max(ends.get(t.receiver) || 0, seconds(t.at) + t.seconds));
+  }
+  return ends.get(r.id) || 0;
+}
 const groups = ['Tower', 'Arrivals', 'Departures', 'Terminal', 'Centre', 'Apron and de-ice', 'ATIS', 'Nearby airports', 'Advisory', 'Company', 'Unidentified'];
 const rank = g => { const i = groups.indexOf(g); return i < 0 ? 99 : i; }, groupOf = r => r.group || 'Other';
 const filters = { All: () => true, Monitored: r => audio.listening.has(r.id), 'Last hour': r => onAir(r.id) || realNow() - lastHeard(r) < 3600 };
@@ -58,18 +66,19 @@ function row() {
   n.children[1].onclick = () => pick(+n.dataset.key);
   return n;
 }
+const fill = (lvl, s) => { const v = s ? Math.round(Math.min(1, s.snr / 40) * 100) / 100 : 0; if (lvl.v !== v) lvl.style.setProperty('--v', lvl.v = v); };
 function drawRows() {
   if (!active) return;
-  const rows = list();
+  rows = list();
   if (!current() && rows.length) chosen = (rows.find(r => r.source && !r.minor) || rows.find(r => r.source) || rows[0]).id;
   sync($('ab-rows'), rows, r => r.id, row, (n, r) => {
     const [ear, main] = n.children, [f, name, group, lvl, db, st] = main.children, s = onAir(r.id), heard = audio.listening.has(r.id), t = lastHeard(r);
-    n.className = `${s ? 'open' : ''} ${heard ? 'heard' : ''} ${r.source ? '' : 'off'} ${r.id === chosen ? 'on' : ''}`;
+    put(n, 'className', `${s ? 'open' : ''} ${heard ? 'heard' : ''} ${r.source ? '' : 'off'} ${r.id === chosen ? 'on' : ''} ${r.ghost ? 'ghost' : ''}`);
     if (ear.on !== heard) { ear.on = heard; ear.replaceChildren(icon(heard ? 'sound' : 'mute')); ear.setAttribute('aria-pressed', heard); ear.dataset.tip = heard ? 'Monitoring. Click to mute' : 'Muted. Click to monitor'; ear.setAttribute('aria-label', heard ? 'Mute' : 'Monitor'); }
-    main.setAttribute('aria-pressed', r.id === chosen);
+    mark(main, 'aria-pressed', r.id === chosen);
     text(f, mhz(r.freq)); text(name, r.name); text(group, r.group && r.group !== r.name ? r.group : '');
-    lvl.style.setProperty('--v', s ? Math.min(1, s.snr / 40) : 0); text(db, s ? `${Math.round(s.snr)} dB` : '');
-    st.dataset.tip = r.ghost ? `Not a transmission: a copy of ${mhz(r.ghost)} MHz, made in the receiver` : ''; n.classList.toggle('ghost', !!r.ghost);
+    fill(lvl, s); text(db, s ? `${Math.round(s.snr)} dB` : '');
+    mark(st, 'data-tip', r.ghost ? `Not a transmission: a copy of ${mhz(r.ghost)} MHz, made in the receiver` : '');
     text(st, !r.source ? 'no RX' : r.ghost && !s ? 'copy' : s ? `RX ${Math.max(0, Math.floor(realNow() - s.since))} s` : t ? `${ago(realNow() - t)}` : '–');
   });
   $('ab-body').style.minHeight = `${rows.length * ROW}px`;
@@ -87,15 +96,12 @@ function drawRows() {
 
 const shapes = new WeakMap();
 const shapeOf = t => { let s = shapes.get(t); if (!s) { const b = t.shape ? atob(t.shape) : ''; s = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) s[i] = b.charCodeAt(i); shapes.set(t, s); } return s; };
-let last = 0;
-function frame(t) {
-  requestAnimationFrame(frame);
-  if (!active || document.hidden || t - last < 60) return;
-  last = t; timeline(); panelLevel();
-}
+// The time line creeps: half a pixel at a time will do while nobody speaks.
+const pace = () => live.size ? 100 : Math.max(100, Math.min(250, 500 * span / $('ab-time').clientWidth));
+const frame = () => { timeline(); panelLevel(); };
 function timeline() {
   const room = $('ab-scroll'), top0 = room.scrollTop; $('ab-time').style.height = `${room.clientHeight}px`;
-  const [g, w, h] = fit($('ab-time')), rows = list(), now = realNow(), X = t => w - NOW - (now - t) / span * (w - NOW);
+  const [g, w, h] = fit($('ab-time')), now = realNow(), X = t => w - NOW - (now - t) / span * (w - NOW);
   g.clearRect(0, 0, w, h); spots = [];
   const every = span <= 200 ? 30 : span <= 700 ? 60 : 600, index = new Map(rows.map((r, i) => [r.id, i]));
   g.fillStyle = '#111b1f';
@@ -189,7 +195,9 @@ export function start() {
   on('transmission', t => { const s = live.get(t.receiver); if (s?.end) live.delete(t.receiver); });
   on('receivers receiver listening clip transmission', () => { drawRows(); drawPanel(); });
   setInterval(() => { prune(); drawRows(); }, 250);
-  requestAnimationFrame(frame);
+  const wake = frames(pace, () => active, frame);
+  $('ab-scroll').addEventListener('scroll', wake); on('voices', () => { if (!active) return; wake(); for (const n of $('ab-rows').children) if (live.has(+n.dataset.key)) fill(n.querySelector('.lvl'), onAir(+n.dataset.key)); });
+  for (const k of ['pointermove', 'pointerleave']) c.addEventListener(k, wake);
 }
 export function key(e) {
   const l = list(), i = l.findIndex(r => r.id === chosen);

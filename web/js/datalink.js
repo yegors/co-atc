@@ -1,6 +1,6 @@
 // VDL mode 2 traffic: a table of messages with what they mean, and the
 // selected one with all its values, its text and its signal.
-import { $, el, sync, text, mhz, store, api } from './util.js';
+import { $, el, sync, text, mhz, store, api, frames } from './util.js';
 import { state, on, choose } from './live.js';
 import { center } from './scope.js';
 import { fit } from './waterfall.js';
@@ -113,11 +113,7 @@ function stars(p) {
 
 /* ---- the channels ---- */
 
-let last = 0;
 function frame(now) {
-  requestAnimationFrame(frame);
-  if (!active || document.hidden || now - last < 80) return;
-  last = now;
   const [g, w, h] = fit($('dl-channels')), top = Math.max(1, ...heard.values()), one = w / Math.max(1, channels.length);
   g.clearRect(0, 0, w, h);
   channels.forEach((c, i) => {
@@ -139,7 +135,9 @@ export function start() {
   $('dl-link').value = link; $('dl-link').onchange = e => { link = e.target.value; store('dl-link', link); chosen = null; load(); };
   $('dl-kinds').append(...[['', 'All'], ...Object.entries(kinds)].map(([k, t]) => el('button', { type: 'button', 'data-k': k, onclick: () => { only = !k ? [] : only.includes(k) ? only.filter(x => x !== k) : [...only, k]; store('dl-kinds', only); draw(); } }, t)));
   on('radios', () => active && draw());
-  requestAnimationFrame(frame);
+  // Quick while a lamp fades, lazy otherwise.
+  const wake = frames(() => Math.max(...flash.values(), -1e9) > performance.now() - 1200 ? 100 : 500, () => active, frame);
+  on('datalink', wake);
 }
 export function key(e) {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return false;

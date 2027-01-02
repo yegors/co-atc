@@ -1,6 +1,6 @@
 // The spectrum and waterfall of one radio, and the close-up of the tuned
 // channel. Drawing only: what to do with a click is decided in receiver.js.
-import { connect, wsURL, mhz } from './util.js';
+import { connect, wsURL, mhz, level, soon } from './util.js';
 
 const MONO = '"B612 Mono", ui-monospace, monospace';
 export const palettes = {
@@ -43,8 +43,14 @@ export class Scope {
   constructor(canvas, overview, o) {
     Object.assign(this, { canvas, overview, o, opts: o.opts, frame: null, split: .4 });
     this.setPalette();
-    const loop = () => { requestAnimationFrame(loop); if (this.dirty && canvas.clientWidth) { this.dirty = false; this.draw(); } };
-    requestAnimationFrame(loop);
+    this.wide = canvas.clientWidth;
+    new ResizeObserver(() => { this.wide = canvas.clientWidth; this.dirty = true; }).observe(canvas);
+  }
+  // Setting dirty draws once, with the next picture of the screen, if the scope is seen.
+  set dirty(v) {
+    if (!v || this.asked || !this.wide) return;
+    this.asked = true;
+    (this.drag || this.pointer ? requestAnimationFrame : soon)(() => { this.asked = false; if (this.wide) this.draw(); });
   }
   setPalette() { this.colors = lut(this.opts().palette); this.dirty = true; }
   open(id, view) {
@@ -61,7 +67,7 @@ export class Scope {
 
   get window() { const f = this.frame; return f ? [f.center - f.rate / 2, f.center + f.rate / 2] : [0, 1]; }
   get range() { return this.view || this.window; }
-  get plot() { return this.canvas.clientWidth - LEFT; }
+  get plot() { return this.wide - LEFT; }
   x(hz) { const [a, b] = this.range; return LEFT + (hz - a) / (b - a) * this.plot; }
   hz(x) { const [a, b] = this.range; return a + (x - LEFT) / this.plot * (b - a); }
   // setView shows a part of the window; null shows all of it.
@@ -89,7 +95,7 @@ export class Scope {
     if (this.smooth) { const k = 1 / o.average; for (let i = 0; i < n; i++) this.smooth[i] += (f.bins[i] - this.smooth[i]) * k; } else this.smooth = Float32Array.from(f.bins);
     if (o.peak) { this.peak ||= Float32Array.from(f.bins); for (let i = 0; i < n; i++) if (f.bins[i] > this.peak[i]) this.peak[i] = f.bins[i]; } else this.peak = null;
     // The floor is the level most of the window lies at.
-    const base = Uint8Array.from(f.bins).sort()[Math.floor(n * .35)] / 2 - 140;
+    const base = level(f.bins, Math.floor(n * .35)) / 2 - 140;
     this.floor = this.floor === null || this.floor === undefined ? base : this.floor + (base - this.floor) * .06;
     this.addRow(f);
     this.o.fresh?.(f);
@@ -129,7 +135,7 @@ export class Scope {
   draw() {
     const [g, w, h] = fit(this.canvas), f = this.frame, [lo, hi] = this.range, [bot, top] = this.levels;
     const sh = Math.round((h - AXIS) * this.split), fy = sh + AXIS, y = db => sh - (db - bot) / (top - bot) * sh;
-    this.sh = sh; this.fy = fy;
+    this.sh = sh; this.fy = fy; this.known = this.o.marks();
     g.fillStyle = '#04080a'; g.fillRect(0, 0, w, h);
     if (!f) return;
     const step = nice(hi - lo, this.plot / 84), first = Math.ceil(lo / step) * step, v = this.o.vfo();
@@ -163,9 +169,9 @@ export class Scope {
     g.imageSmoothingEnabled = false;
     g.drawImage(q.c, 0, q.head, q.c.width, a, dx, fy, dw, a);
     if (q.head) g.drawImage(q.c, 0, 0, q.c.width, q.head, dx, fy + a, dw, q.head);
-    // outside the part of the window that is clean
+    // the edges of the window, where filters weaken what arrives
     const use = this.o.usable(), edge = f.rate / 2 * use;
-    g.fillStyle = 'rgba(4,8,10,.55)';
+    g.fillStyle = 'rgba(4,8,10,.25)';
     if (this.x(f.center - edge) > LEFT) g.fillRect(LEFT, 0, this.x(f.center - edge) - LEFT, h);
     if (this.x(f.center + edge) < w) g.fillRect(this.x(f.center + edge), 0, w, h);
     // axis with band plan
@@ -203,7 +209,7 @@ export class Scope {
     this.spots = [];
     let row = [-99, -99, -99];
     g.textAlign = 'left'; g.font = `10px ${MONO}`;
-    for (const m of this.o.marks()) {
+    for (const m of this.known) {
       const x = this.x(m.freq);
       if (x < LEFT - 2 || x > w) continue;
       g.strokeStyle = g.fillStyle = m.open ? '#7df0ad' : m.color || 'rgba(140,170,168,.8)';
@@ -236,7 +242,7 @@ export class Scope {
     g.fillStyle = '#04080a'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#2f7a55';
     for (let x = 0; x < w; x++) { let m = 0; for (let i = Math.floor(x / w * 512); i <= Math.min(511, (x + 1) / w * 512); i++) m = Math.max(m, f.all[i]); const k = Math.max(1, (m / 2 - 140 - bot) / (top - bot) * h); g.fillRect(x, h - k, 1, k); }
-    for (const m of this.o.marks()) { g.fillStyle = m.open ? '#7df0ad' : 'rgba(140,170,168,.6)'; g.fillRect(X(m.freq), 0, 1, m.open ? h : 5); }
+    for (const m of this.known) { g.fillStyle = m.open ? '#7df0ad' : 'rgba(140,170,168,.6)'; g.fillRect(X(m.freq), 0, 1, m.open ? h : 5); }
     const v = this.o.vfo();
     if (v) { g.fillStyle = '#ffd042'; g.fillRect(X(v.freq), 0, 1.5, h); }
     if (this.view) { g.fillStyle = 'rgba(4,8,10,.62)'; g.fillRect(0, 0, X(this.view[0]), h); g.fillRect(X(this.view[1]), 0, w, h); g.strokeStyle = '#e9f1ef'; g.lineWidth = 1; g.strokeRect(X(this.view[0]) + .5, .5, X(this.view[1]) - X(this.view[0]) - 1, h - 1); }

@@ -46,6 +46,8 @@ const paths = {
   record: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z', power: 'M12 4v8M7.500 6.800a7 7 0 1 0 9 0',
   download: 'M12 4v11m-4.500-4.500L12 15l4.500-4.500M5 19.500h14', trails: 'M4 18c4 0 4-5 8-5s4-7 8-7M4 18h.010',
   filter: 'M4 6h16l-6.500 7.500V19l-3-1.500v-4L4 6Z', up: 'm6 14 6-6 6 6', down: 'm6 10 6 6 6-6', next: 'M6 6v12l8-6-8-6Zm11 0v12', prev: 'M18 6v12l-8-6 8-6ZM7 6v12', bookmark: 'M7 4h10v16l-5-4-5 4V4Z', lock: 'M6 11h12v9H6v-9Zm2.500 0V8a3.500 3.500 0 0 1 7 0v3', unlock: 'M6 11h12v9H6v-9Zm2.500 0V7.500a3.500 3.500 0 0 1 6.800-1.200',
+  antenna: 'M12 21V4M4.500 4 12 13l7.500-9h-15Z', block: 'M2.500 7.500H8l4 10 4-10h5.500', pass: 'M2.500 17.500H8l4-10 4 10h5.500', amp: 'M7 5.500v13L18.500 12 7 5.500ZM2.500 12H7m11.500 0h3',
+  split: 'M2.500 12H9l5-6h7.500M9 12l5 6h7.500', pad: 'M2 12h3l1.700-5 3.500 10 3.500-10 3.500 10L19 12h3', other: 'M6 7h12v10H6V7Zm-3.500 5H6m12 0h3.500', bolt: 'M13 3 6 13.500h5L10.500 21 18 10.500h-5L13 3Z', note: 'M6 4h12v16H6V4Zm3 5h6m-6 3.500h6M9 16h3',
   left: 'm14 6-6 6 6 6', right: 'm10 6 6 6-6 6',
 };
 
@@ -75,6 +77,45 @@ export function sync(parent, items, key, make, update) {
   have.forEach(n => n.remove());
 }
 
+// Everything that draws keeps to one beat, twenty a second, so that the browser
+// puts the page together once for all of it and not once for each.
+const BEAT = 50;
+const beat = ms => { const t = performance.now(); return ms < BEAT ? Math.max(0, ms - 8) : Math.ceil((t + ms - 25) / BEAT) * BEAT - t; };
+let waiting = null;
+// soon calls fn on the next beat.
+export function soon(fn) {
+  if (waiting) { waiting.add(fn); return; }
+  waiting = new Set([fn]);
+  setTimeout(() => requestAnimationFrame(() => { const all = waiting; waiting = null; for (const f of all) f(); }), beat(BEAT));
+}
+// frames calls fn(time) about every gap milliseconds while on() holds and the
+// page is seen. In between nothing runs, so a hidden view costs nothing. gap
+// may be a function. What it returns draws at the next chance, for things the
+// hand moves.
+export function frames(gap, on, fn) {
+  let timer = 0, asked = false;
+  const wait = ms => { clearTimeout(timer); timer = setTimeout(ask, ms); };
+  const ask = () => {
+    if (asked) return;
+    if (document.hidden || !on()) { wait(150); return; }
+    asked = true;
+    requestAnimationFrame(t => { asked = false; wait(beat(typeof gap === 'function' ? gap() : gap)); fn(t); });
+  };
+  wait(0);
+  return ask;
+}
+// level is the value below which k of these bytes lie.
+export function level(bytes, k) {
+  const n = new Uint32Array(256);
+  for (let i = 0; i < bytes.length; i++) n[bytes[i]]++;
+  let v = 0;
+  for (let sum = n[0]; sum <= k && v < 255;) sum += n[++v];
+  return v;
+}
+
+// put and mark change a property or an attribute only when needed.
+export const put = (n, k, v) => { if (n[k] !== v) n[k] = v; };
+export const mark = (n, k, v) => { if (n.getAttribute(k) !== String(v)) n.setAttribute(k, v); };
 // text changes a node only when needed, which keeps selections alive.
 export const text = (n, s) => { if (n.textContent !== s) n.textContent = s; };
 

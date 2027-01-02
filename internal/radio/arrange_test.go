@@ -53,7 +53,7 @@ func TestArrange(t *testing.T) {
 	}
 	// Music for a listener sends one radio away, not both.
 	got = arrange([]slot{big, small}, append(voice[:len(voice):len(voice)], Want{Freq: 99.9e6, Width: 2e5, Value: 60}))
-	if !hears(got[1], 99.9e6) || worth(got[:1], voice) != 160 {
+	if !hears(got[1], 99.9e6) || worth(got[:1], voice) != 160*heard {
 		t.Errorf("centres %.2f and %.2f", got[0].center/1e6, got[1].center/1e6)
 	}
 }
@@ -100,5 +100,36 @@ func TestEars(t *testing.T) {
 	}
 	if g, _ := e.at(130e6); len(g) != 0 {
 		t.Errorf("far away: %v", g)
+	}
+}
+
+// Four radios of 8.8 MHz share the airband: every channel is heard before any
+// is heard twice, however many would gain from a second radio.
+func TestArrangeCoversFirst(t *testing.T) {
+	var wants []Want
+	for f := 118.2; f < 127; f += .1 { // crowded at the bottom
+		wants = append(wants, Want{Freq: f * 1e6, Width: 8e3, Value: 10, Voice: true})
+	}
+	for _, f := range []float64{128.8, 131.05, 132.8, 134.25, 134.925, 135.625, 136.575} {
+		wants = append(wants, Want{Freq: f * 1e6, Width: 8e3, Value: 10, Voice: true})
+	}
+	s := func(id string, c float64, fixed bool) slot {
+		return slot{id: id, center: c, reach: 4.4e6, fixed: fixed, lo: 24e6, hi: 1.8e9}
+	}
+	got := arrange([]slot{s("a", 122.2e6, false), s("b", 129.7e6, false), s("c", 122.65e6, false), s("d", 112.5e6, true)}, wants)
+	for _, w := range wants {
+		ok := false
+		for _, g := range got {
+			ok = ok || math.Abs(g.center-w.Freq)+w.Width/2 <= g.reach
+		}
+		if !ok {
+			t.Errorf("nobody hears %.3f", w.Freq/1e6)
+		}
+	}
+	if got[3].center != 112.5e6 {
+		t.Error("moved a radio that is not locked to the airband")
+	}
+	if situation(got, wants) != situation(got, wants) || situation(got, wants) == situation(got[:3], wants) {
+		t.Error("the fingerprint does not follow the situation")
 	}
 }

@@ -1,10 +1,10 @@
 // The radar scope: map, airport, aircraft with their data blocks, and the
 // tools that work directly on it.
 import { talking, sure } from './chat.js';
-import { $, store, deg, mmss, pad } from './util.js';
+import { $, store, deg, mmss, pad, frames } from './util.js';
 import { state, on, emit, now, name, choose, phase, passes, emergency, trail } from './live.js';
 import { SlippyMap } from './map.js';
-import { Tiles, Pictures, sources, themes } from './tiles.js';
+import { Tiles, Pictures, sources, themes, onNews } from './tiles.js';
 import { bearing, distance, project, predict, derive, wrap } from './geo.js';
 
 export const cfg = Object.assign({
@@ -22,7 +22,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const detail = { path: null, phases: [], mark: null, ring: 0 }; // about the selected aircraft
 export let conflicts = [];
 export const setConflicts = c => { conflicts = c; };
-let stations = [], tool = null, measures = [], blocks = [], spots = [];
+let stations = [], tool = null, measures = [], blocks = [], spots = [], speed = 0; // of the fastest thing on the screen, pixels a second
 
 /* ---- colours ---- */
 
@@ -334,11 +334,12 @@ export const freqText = n => n.khz >= 100000 ? (n.khz / 1000).toFixed(2) : `${Ma
 function drawPath(g, m, path, width, alpha) {
   g.lineJoin = g.lineCap = 'round';
   g.lineWidth = width;
-  let color = '', px, py;
+  let color = '', px, py, c, step;
   for (let i = 0; i < path.length; i++) {
-    const [x, y] = m.project(path[i][1], path[i][2]);
+    const [x, y] = m.along(path[i]);
     const gap = i && path[i][0] - path[i - 1][0] > 90; // out of reception: do not invent a line
-    const c = heightColor(path[i][3] === null ? null : Math.round(path[i][3] / 500) * 500, alpha);
+    const s = path[i][3] === null ? null : Math.round(path[i][3] / 500) * 500;
+    if (s !== step) { step = s; c = heightColor(s, alpha); }
     if (i && !gap) {
       if (c !== color) { if (color) g.stroke(); g.beginPath(); g.strokeStyle = color = c; g.moveTo(px, py); }
       g.lineTo(x, y);
@@ -353,7 +354,7 @@ function afterglow(g, m, path, t, color) {
   let next = t - 8, n = 0;
   for (let i = path.length - 1; i >= 0 && n < 9; i--) {
     if (path[i][0] > next) continue;
-    const [x, y] = m.project(path[i][1], path[i][2]);
+    const [x, y] = m.along(path[i]);
     g.globalAlpha = .75 - n * .075;
     g.beginPath(); g.arc(x, y, 1.900, 0, 7); g.fill();
     next -= 10; n++;
@@ -471,7 +472,8 @@ function block(g, a, x, y, alpha) {
 let targets = [];
 function traffic(g, m) {
   const t = now(), list = [], sel = state.aircraft.get(state.selected);
-  targets = []; blocks = [];
+  targets = []; blocks = []; speed = 0;
+  const knot = m.scale(m.center[0]) / 3600;
   for (const a of state.aircraft.values()) {
     a.px = null;
     if (a.lat === undefined) continue;
@@ -481,6 +483,7 @@ function traffic(g, m) {
     const [x, y] = m.project(...place(a, t));
     if (outside(x, y, m, 60)) continue;
     a.px = [x, y];
+    speed = Math.max(speed, (a.gs > 30 && old < 20 ? a.gs * knot : 0) + (a.error ? Math.hypot(a.error[0], a.error[1]) * 60 * 3600 * knot / .35 * Math.exp(-(performance.now() - a.error[2]) / 350) : 0));
     targets.push([a.hex, x, y]);
     list.push([a, x, y, Math.max(.35, 1 - Math.max(0, old - 15) / 60)]);
   }
@@ -602,7 +605,7 @@ export function home() { const h = state.area?.home; follow.on = false; if (h?.i
 
 async function loadStations() {
   if (!cfg.stations) return;
-  try { const r = await fetch('/api/weather/nearby'); if (r.ok) stations = await r.json(); } catch { /* next time */ }
+  try { const r = await fetch('/api/weather/nearby'); if (r.ok) { stations = await r.json(); map.stale = true; } } catch { /* next time */ }
 }
 async function loadPath(hex) {
   Object.assign(detail, { path: null, phases: [], mark: null, ring: 0 });
@@ -617,8 +620,9 @@ export function start() {
   chooseInk();
   const saved = store('view');
   map = new SlippyMap($('map'), {
-    lat: saved?.lat ?? 43.68, lon: saved?.lon ?? -79.63, zoom: saved?.zoom ?? 9.200, base, grab,
-    draw: (g, m) => { writing(g, m); airport(g, m); places(g, m); traffic(g, m); rulers(g, m); },
+    lat: saved?.lat ?? 43.68, lon: saved?.lon ?? -79.63, zoom: saved?.zoom ?? 9.200, grab,
+    ground: (g, m) => { base(g, m); writing(g, m); airport(g, m); places(g, m); },
+    draw: (g, m) => { g.lineCap = 'butt'; traffic(g, m); rulers(g, m); },
     move: byHand => {
       if (byHand) follow.on = false;
       emit('moved');
@@ -637,8 +641,14 @@ export function start() {
   map.hover = (x, y) => { $('map').style.cursor = tool ? 'crosshair' : blocks.some(b => inside(b.box, x, y)) ? 'grab' : nearest(x, y, 18) || spots.some(p => Math.hypot(p[0] - x, p[1] - y) < 10) ? 'pointer' : ''; };
   let first = !saved;
   on('area', () => { if (first && state.area?.home.ident) { first = false; home(); } });
+  // The ground is drawn again only when something in it has changed.
+  const stale = () => { map.stale = true; map.wake?.(); };
+  onNews(() => { map.stale = true; });
+  on('area', stale); document.fonts.addEventListener('loadingdone', stale);
+  let used = '';
+  on('status runways', () => { const r = JSON.stringify(state.status?.runways); if (r !== used) { used = r; stale(); } });
   on('selected', loadPath);
-  on('cfg', () => { chooseInk(); loadStations(); });
+  on('cfg', () => { chooseInk(); loadStations(); stale(); });
   loadStations();
   setInterval(loadStations, 600000);
   setInterval(() => { if (state.selected && !state.replay) fetch(`/api/aircraft/${state.selected}`).then(r => r.json()).then(a => { if (a.hex === state.selected) { detail.phases = a.phases || []; emit('path'); } }).catch(() => {}); }, 5000);
@@ -647,14 +657,15 @@ export function start() {
     for (const a of d.changed || []) if (a.hex === state.selected && a.lat !== undefined && (!detail.path.length || a.posAt - detail.path[detail.path.length - 1][0] >= 2)) { detail.path.push([a.posAt, a.lat, a.lon, a.alt ?? null, a.gs ?? null]); emit('path'); }
   });
 
+  // Most of the time aircraft creep: half a pixel at a time looks smooth,
+  // and needs only a few pictures a second. At least five show new reports soon.
+  const pace = () => map.busy || state.replay ? 33 : follow.on || talking.size && !calm ? 50 : map.stale ? 60 : Math.max(33, Math.min(200, 500 / speed));
   let last = 0;
-  const frame = t => {
-    requestAnimationFrame(frame);
-    if (document.body.dataset.view !== 'airspace' || t - last < 30) return; // 30 frames a second is smooth enough
+  map.wake = frames(pace, () => document.body.dataset.view === 'airspace', t => {
+    const a = state.aircraft.get(state.selected), k = 1 - .9 ** (Math.min(200, t - last) / 33);
     last = t;
-    const a = state.aircraft.get(state.selected);
-    if (follow.on && a?.shown && !map.goal) { map.x += (a.shown[1] / 360 + .5 - map.x) * .1; map.y += (.5 - Math.asinh(Math.tan(a.shown[0] * Math.PI / 180)) / (2 * Math.PI) - map.y) * .1; }
+    if (follow.on && a?.shown && !map.goal) { map.x += (a.shown[1] / 360 + .5 - map.x) * k; map.y += (.5 - Math.asinh(Math.tan(a.shown[0] * Math.PI / 180)) / (2 * Math.PI) - map.y) * k; }
     map.render();
-  };
-  requestAnimationFrame(frame);
+  });
+  on('selected filter replay tool talking view', map.wake);
 }

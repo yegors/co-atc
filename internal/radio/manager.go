@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"sort"
 	"strconv"
@@ -40,12 +41,15 @@ type Manager struct {
 	// OnReceiver is called when a receiver opens, closes or changes source.
 	OnReceiver func(ReceiverStatus)
 	// Wants lists what else is worth receiving, for radios locked to the airband.
-	Wants   func() []Want
-	ears    ears
-	moveKey string // the move being considered
-	moveAge int    // seconds
-	movedAt time.Time
-	team    string // the radios that may be moved
+	Wants    func() []Want
+	ears     ears
+	moveKey  string    // the move being considered
+	settled  uint64    // the situation in which no radio had to move
+	lookedAt time.Time // when places were last searched for
+	unheard  uint64    // what nobody could hear then
+	moveAge  int       // seconds
+	movedAt  time.Time
+	team     string // the radios that may be moved
 }
 
 func NewManager(st *store.Store, log *slog.Logger) *Manager {
@@ -182,7 +186,23 @@ func (m *Manager) housekeeping() {
 				r.log.Error("restoring radio after reservation", "error", err)
 			}
 		}
+		var learned *Config
+		if now := r.model(); now != r.cfg.Model && r.connected {
+			r.cfg.Model = now
+			keep := r.cfg
+			if r.saved != nil {
+				r.saved.Model = now
+				keep = *r.saved
+			}
+			keep.Gains = maps.Clone(keep.Gains)
+			learned = &keep
+		}
 		r.mu.Unlock()
+		if learned != nil {
+			if err := m.store.Put(kindRadio, r.ID, learned); err != nil {
+				r.log.Error("saving the model", "error", err)
+			}
+		}
 	}
 	m.mu.Lock()
 	var gone []*Receiver
@@ -200,7 +220,8 @@ func (m *Manager) housekeeping() {
 
 // plan gives every receiver a radio whose window covers it. A receiver stays
 // where it is if it can, otherwise the narrowest suitable radio wins, which
-// leaves wide ones free.
+// leaves wide ones free. The edge of a window serves only if no radio has the
+// channel in the clean part of its own.
 func (m *Manager) plan() {
 	m.planning.Lock()
 	defer m.planning.Unlock()
@@ -209,17 +230,16 @@ func (m *Manager) plan() {
 		rx.mu.Lock()
 		cfg, cur := rx.cfg, rx.radio
 		rx.mu.Unlock()
+		freq, width := float64(cfg.Freq), cfg.Mode.Span(cfg.Width)
 		var best *Radio
+		clean := false
 		for _, r := range radios {
-			if cfg.Radio != "" && cfg.Radio != r.ID || !r.Covers(float64(cfg.Freq), cfg.Mode.Span(cfg.Width)) {
+			if cfg.Radio != "" && cfg.Radio != r.ID || !r.Covers(freq, width) {
 				continue
 			}
-			if r == cur {
-				best = r
-				break
-			}
-			if best == nil || r.Status().Rate < best.Status().Rate {
-				best = r
+			c := r.Clean(freq, width)
+			if best == nil || c && !clean || c == clean && best != cur && (r == cur || r.Status().Rate < best.Status().Rate) {
+				best, clean = r, c
 			}
 		}
 		if best != cur {
@@ -228,7 +248,7 @@ func (m *Manager) plan() {
 		}
 		var others []*Radio
 		for _, r := range radios {
-			if best != nil && r != best && cfg.Radio == "" && cfg.Mode == dsp.AM && r.Covers(float64(cfg.Freq), cfg.Mode.Span(cfg.Width)) {
+			if best != nil && r != best && cfg.Radio == "" && cfg.Mode == dsp.AM && r.Clean(freq, width) {
 				others = append(others, r)
 			}
 		}
@@ -298,6 +318,9 @@ func (m *Manager) Tune(id string, c Change) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	if err := m.fits(c); err != nil {
+		return Status{}, err
+	}
 	cfg, err := r.apply(c)
 	if err != nil {
 		return Status{}, err
@@ -305,7 +328,7 @@ func (m *Manager) Tune(id string, c Change) (Status, error) {
 	r.mu.Lock()
 	temporary := r.saved != nil
 	if temporary { // names and ports are not part of the borrowed state
-		r.saved.Label, r.saved.Antenna, r.saved.TCPPort, r.saved.VFO = cfg.Label, cfg.Antenna, cfg.TCPPort, cfg.VFO
+		r.saved.Label, r.saved.Antenna, r.saved.Chain, r.saved.Notes, r.saved.TCPPort, r.saved.VFO = cfg.Label, cfg.Antenna, cfg.Chain, cfg.Notes, cfg.TCPPort, cfg.VFO
 		cfg = *r.saved
 	}
 	r.mu.Unlock()

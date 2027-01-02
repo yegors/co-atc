@@ -163,20 +163,26 @@ func (d *hackrf) Stream(ctx context.Context, fn func([]complex64, int, time.Time
 	}
 	defer d.out(hrfSetMode, hrfModeOff, 0, nil)
 
-	var lut [256]float32
-	for i := range lut {
-		lut[i] = float32(int8(i)) / 128
-	}
 	const size = 128 << 10
 	iq := make([]complex64, size/2)
 	return pump(ctx, d.h, size, 12, 2, func(raw []byte, lost int, at time.Time) {
 		out := iq[:len(raw)/2]
-		raw = raw[:len(out)*2]
-		for i := range out {
-			out[i] = complex(lut[raw[2*i]], lut[raw[2*i+1]])
-		}
+		fromBytes(out, raw)
 		fn(out, lost, at)
 	})
+}
+
+// fromBytes turns signed 8-bit samples into complex ones.
+func fromBytes(out []complex64, raw []byte) {
+	raw = raw[:2*len(out)]
+	done := 0
+	if k := len(out) / 8; fast && k > 0 {
+		bytesBlocks(&out[0], &raw[0], k)
+		done = 8 * k
+	}
+	for i := done; i < len(out); i++ {
+		out[i] = complex(float32(int8(raw[2*i]))/128, float32(int8(raw[2*i+1]))/128)
+	}
 }
 
 func (d *hackrf) Close() error {

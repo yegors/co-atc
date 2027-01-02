@@ -28,7 +28,8 @@ type Recording struct {
 	File     string         `json:"file"`
 	Radio    string         `json:"radio"`
 	Antenna  string         `json:"antenna"`
-	Freq     uint64         `json:"freq"` // centre
+	Chain    []string       `json:"chain,omitempty"` // filters and amplifiers in the line
+	Freq     uint64         `json:"freq"`            // centre
 	Rate     uint32         `json:"rate"`
 	Format   string         `json:"format"`
 	Scale    float64        `json:"scale"`
@@ -194,7 +195,7 @@ func (r *Recorder) Start(q IQRequest) (Recording, error) {
 	}
 	st := s.radio.Status()
 	now := time.Now().UTC()
-	rec := Recording{ID: fmt.Sprintf("%s-%s-%d", now.Format("20060102-150405"), st.Driver, s.Center/1000), State: "recording", Radio: s.Radio, Antenna: st.Antenna,
+	rec := Recording{ID: fmt.Sprintf("%s-%s-%d", now.Format("20060102-150405"), st.Driver, s.Center/1000), State: "recording", Radio: s.Radio, Antenna: st.Antenna, Chain: st.Chain,
 		Freq: s.Center, Rate: s.Rate, Format: s.Format, Scale: s.Scale, Gains: st.Gains, PPM: st.PPM, Asked: q.Seconds, Strict: q.Strict, Gaps: []Gap{}}
 	ctx, stop := context.WithCancel(r.ctx)
 	fail := func(err error) (Recording, error) { stop(); s.Close(); return Recording{}, err }

@@ -49,6 +49,7 @@ A sample goes missing when the client is too slow, when this computer is too bus
 ### Notes
 
 - About 80% of a slice's rate is flat; the edges roll off.
+- A radio receives across its whole sample rate: 10 MS/s is 10 MHz. Toward the edges its filters weaken signals, and strong ones from just outside may appear mirrored. `caps.usable` is the clean share in the middle; co-atc prefers it when it has a choice.
 - A client that reads too slowly loses samples; nobody else is affected. Full Airspy `cs16` needs 320 Mbit/s, full HackRF `cs8` about 280 Mbit/s, so prefer a slice.
 - If the radio is retuned away from a slice, the stream pauses and closes after 30 s. A full-rate stream keeps going at the new frequency, so watch `/api/radios` or hold a reservation.
 
@@ -68,7 +69,7 @@ curl -X DELETE http://localhost:8000/api/recordings/ID         # stops it if run
 ```
 
 - The request takes the parameters of `/api/iq` as JSON; `seconds` is required.
-- The description, also saved as `ID.json` beside the samples in `data/recordings`, holds start time and accuracy, centre, rate, format, scale, gains, ppm, antenna, lost samples, each gap with its place and cause, and changes to the radio's tuning or gain meanwhile.
+- The description, also saved as `ID.json` beside the samples in `data/recordings`, holds start time and accuracy, centre, rate, format, scale, gains, ppm, antenna and what is in its line, lost samples, each gap with its place and cause, and changes to the radio's tuning or gain meanwhile.
 - `state`: `recording`, `complete`, `stopped`, `gap` (strict; the file ends before the gap), `interrupted` (co-atc was killed), `failed`.
 - A recording that would not fit is refused. The limit for all is 50 GB, `max_gb` under `/api/settings/recordings`; 10 GB of disk always stay free. A full Airspy window is 2.4 GB per minute.
 - Reserve the radio if nobody may retune it meanwhile.
@@ -82,12 +83,15 @@ curl -X DELETE http://localhost:8000/api/radios/airspy/reservation -d '{"who":"w
 ```
 
 - While reserved, only the same `who` can retune or release it; others get status 409. When it ends, the radio returns to its previous settings.
-- `PATCH` accepts `enabled`, `freq`, `rate`, `gains` (`{"lna":8}`), `ppm`, `label`, `antenna`, `bias_tee`, `tcp_port`, and `vfo`: `{freq, mode, width, squelch, step}`, the dial the web console remembers for this radio. Setting `vfo` changes nothing on the radio itself.
+- `PATCH` accepts `enabled`, `freq`, `rate`, `gains` (`{"lna":8}`), `ppm`, `label`, `antenna`, `chain`, `notes`, `bias_tee`, `tcp_port`, and `vfo`: `{freq, mode, width, squelch, step}`, the dial the web console remembers for this radio. Setting `vfo` changes nothing on the radio itself.
 - `auto`: true means locked to the airband. co-atc then chooses the frequency so that all locked radios together cover the most channels. Setting `freq` unlocks the radio, unless `"auto":true` is in the same request; it then stays where it is put, also after a restart, until `{"auto":true}`. A reserved radio is never moved.
+- `stay`: with `auto`, holds a locked radio on its frequency; co-atc places the other locked radios around it. To choose the frequency: `{"freq":127525000,"auto":true,"stay":true}`. Unlocking ends it.
 - `health.broadcasts` lists medium wave stations that overload the amplifier: `khz`, `copies` (dB, the copies of a carrier relative to it), `removed` (their sound is taken out of AM channels before decoding; `/api/iq` and recordings are never altered).
 - On overload co-atc lowers the gain of any radio that is neither reserved nor receiving 1090 MHz (`health.gain_cut`, in percent).
 - `GET /api/radios` lists each radio's limits (`caps`), settings and health. `missing` above 0 means the USB bus is losing samples. `overruns` is the HackRF's own count, per second, of moments its buffer was full because USB was too slow; each costs 16 samples or more. `caps.alone_rate` is the highest rate that works while other devices share the USB bus.
 - `bias_tee`: true puts a direct voltage on the antenna connector, for an amplifier fed through its cable. **Ask the owner first**: it can harm equipment that shorts the line or cannot take it. It is off unless somebody turned it on, is remembered over a restart, and is off while the radio is off. A changed value under a reservation ends with it.
+- `antenna` and `chain` (a list, from the antenna to the radio) say what a radio is connected to, by names from `GET /api/gear`: `{name, kind, tag, low, high}`. `kind` is `antenna`, `block` (a filter that stops its range), `pass` (one that lets only its range through), `amp`, `passamp`, `split`, `pad` or `other`. `tag` is a short label. `low` and `high` are in hertz and left out if unknown. All of it was entered by hand, not measured. `PUT /api/gear/{name}` with such an object adds or changes one; with another `name` inside it is renamed and stays where it is connected. `DELETE /api/gear/{name}` removes it, also from the radios.
+- `notes` is free text. `model` is what co-atc recognized, `label` the name people gave.
 - `DELETE /api/radios/{id}` forgets a radio with its settings, only while it is not plugged in (`connected` is false). It returns as a new one if it is plugged in again.
 - There is no transmit function.
 
@@ -193,10 +197,11 @@ Kept for 7 days.
 | `receiver` | a channel opens or closes |
 | `voices` | 10 times a second while anyone speaks: `id`, `loud`, `snr`, `offset`, `antennas`, `since` (when this speaker began), and as far as known `tx`, `role`, `from`, `from_name`, `how` as above |
 | `datalink` | an aircraft text was received |
-| `receivers`, `radios` | 4 times a second, once a second |
+| `receivers`, `radios` | once a second, and `receivers` at once when a channel is added, changed or removed |
+| `gear` | the list of equipment was changed |
 | `status`, `weather`, `area`, `settings` | on change; `status` every 2 s |
 
-`WS /api/radios/{id}/spectrum`: binary, little-endian, 20 per second. `float64` lowest and highest frequency shown, centre and rate of the radio; `uint32` n; n bins (up to 2048) of the part shown; 512 bins of the whole window. A bin is one byte: dBFS = value/2 - 140. Send `{"lo":118e6,"hi":119e6}` to zoom, zeros for everything. The finest bin is 500 Hz; for more, take `/api/iq` at a low rate.
+`WS /api/radios/{id}/spectrum`: binary, little-endian, 20 per second. `float64` lowest and highest frequency shown, centre and rate of the radio; `uint32` n; n bins (up to 2048) of the part shown; 512 bins of the whole window. A bin is one byte: dBFS = value/2 - 140. Send `{"lo":118e6,"hi":119e6}` to zoom, zeros for everything. With `?bins=0` n is 0 and only the 512 bins of the whole window come. The finest bin is 500 Hz; for more, take `/api/iq` at a low rate.
 
 ## Settings
 

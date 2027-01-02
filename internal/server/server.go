@@ -55,6 +55,32 @@ func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
 		reply(w, rad.Status(), nil)
 	})
 	mux.HandleFunc("PATCH /api/radios/{id}", s.tune)
+	gear := func(w http.ResponseWriter, err error) {
+		list, listErr := m.Gear()
+		if err == nil {
+			err = listErr
+		}
+		if err == nil {
+			s.hub.publish("gear", list)
+			s.hub.publish("radios", m.Radios())
+		}
+		reply(w, list, err)
+	}
+	mux.HandleFunc("GET /api/gear", func(w http.ResponseWriter, r *http.Request) {
+		list, err := m.Gear()
+		reply(w, list, err)
+	})
+	mux.HandleFunc("PUT /api/gear/{name}", func(w http.ResponseWriter, r *http.Request) {
+		var g radio.Gear
+		err := decode(r, &g)
+		if err == nil {
+			err = m.SaveGear(r.PathValue("name"), g)
+		}
+		gear(w, err)
+	})
+	mux.HandleFunc("DELETE /api/gear/{name}", func(w http.ResponseWriter, r *http.Request) {
+		gear(w, m.RemoveGear(r.PathValue("name")))
+	})
 	mux.HandleFunc("DELETE /api/radios/{id}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, struct{}{}, s.app.RemoveRadio(r.PathValue("id")))
 	})
@@ -80,7 +106,9 @@ func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
 	mux.HandleFunc("PUT /api/receivers/{id}", s.saveReceiver)
 	mux.HandleFunc("DELETE /api/receivers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(r.PathValue("id"))
-		reply(w, struct{}{}, m.DeleteReceiver(id))
+		err := m.DeleteReceiver(id)
+		s.hub.publish("receivers", m.Receivers())
+		reply(w, struct{}{}, err)
 	})
 	s.routes(mux)
 	mux.HandleFunc("GET /api/iq", s.iq)
@@ -183,6 +211,7 @@ func (s *Server) saveReceiver(w http.ResponseWriter, r *http.Request) {
 		c.ID = id
 	}
 	st, err := s.radios.SaveReceiver(c)
+	s.hub.publish("receivers", s.radios.Receivers())
 	reply(w, st, err)
 }
 
@@ -345,6 +374,9 @@ func (s *Server) spectrum(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer view.Close()
+	if r.URL.Query().Get("bins") == "0" {
+		view.Coarse()
+	}
 	c, gone := s.socket(w, r, func(b []byte) {
 		var q struct{ Lo, Hi float64 }
 		if json.Unmarshal(b, &q) == nil {
@@ -512,7 +544,11 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if b != nil && write(c, websocket.TextMessage, b) != nil {
+			if b == nil {
+				continue
+			}
+			_ = c.SetWriteDeadline(time.Now().Add(writeWait))
+			if c.WritePreparedMessage(b) != nil {
 				return
 			}
 		}
@@ -554,14 +590,14 @@ func (s *Server) publishStatus() {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}()
-	for i := 0; ; i++ {
+	// Channels that open or close are told at once, and how loud they are comes
+	// with the voices, so the long list of all channels need not come often.
+	for {
 		if s.hub.watched() {
 			s.hub.publish("receivers", s.radios.Receivers())
-			if i%4 == 0 {
-				s.hub.publish("radios", s.radios.Radios())
-			}
+			s.hub.publish("radios", s.radios.Radios())
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(time.Second)
 	}
 }
 

@@ -3,6 +3,7 @@ package dsp
 import (
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 )
 
@@ -261,5 +262,41 @@ func TestCleaner(t *testing.T) {
 	t.Logf("tone over noise: %.1f dB before, %.1f dB after", before, after)
 	if after < before+10 {
 		t.Errorf("noise between words is only %.1f dB lower", after-before)
+	}
+}
+
+// Transforms come in order and hold the same whatever the size of the blocks.
+func TestBankBlocks(t *testing.T) {
+	const rate = 240000
+	x := make([]complex64, rate/20)
+	for i := range x {
+		x[i] = complex(rand.Float32()-.5, rand.Float32()-.5)
+	}
+	run := func(size int) (out [][]complex64) {
+		b, _ := NewBank(rate)
+		for i := 0; i < len(x); i += size {
+			b.Process(x[i:min(i+size, len(x))], func(f []complex64, seq int) {
+				if seq != len(out) {
+					t.Fatalf("blocks of %d: transform %d came as number %d", size, seq, len(out))
+				}
+				out = append(out, append([]complex64(nil), f...))
+			})
+		}
+		return out
+	}
+	want := run(7) // never two at once
+	if len(want) != 50 {
+		t.Fatalf("%d transforms, want 50", len(want))
+	}
+	for _, size := range []int{240, 241, 800, 960, 1100, len(x)} {
+		got := run(size)
+		if len(got) != len(want) {
+			t.Fatalf("blocks of %d: %d transforms", size, len(got))
+		}
+		for i := range got {
+			if !slices.Equal(got[i], want[i]) {
+				t.Fatalf("blocks of %d: transform %d differs", size, i)
+			}
+		}
 	}
 }

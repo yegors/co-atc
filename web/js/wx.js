@@ -78,7 +78,11 @@ export function toggleWx(t) {
   const same = !$('wx').hidden && tab === t;
   tab = t;
   $('wx').hidden = same;
-  if (!same) emit('pop', 'wx');
+  if (!same) { // below its button, in every view
+    const b = document.querySelector(`[data-wx=${t}]`).parentNode.getBoundingClientRect();
+    $('wx').style.left = `${Math.max(8, Math.min(b.left, innerWidth - $('wx').offsetWidth - 8))}px`;
+    emit('pop', 'wx');
+  }
   for (const b of document.querySelectorAll('[data-wx]')) b.setAttribute('aria-expanded', !same && b.dataset.wx === t);
   $('wx-body').scrollTop = 0;
   draw();

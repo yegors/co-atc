@@ -233,7 +233,7 @@ func (r *Radio) probe(freq, pass float64, rate uint32) float64 {
 	if pass == 0 {
 		stop = r.addRaw(&rawTap{fn: func(iq []complex64, _ uint64, _ uint32) { look(iq) }})
 	} else {
-		stop = r.addBand(&bandTap{freq: freq, rate: int(rate), pass: pass, fn: look})
+		stop = r.addBand(&bandTap{freq: freq, rate: int(rate), pass: pass, fn: func(iq []complex64, _ time.Time) { look(iq) }})
 	}
 	defer stop()
 	select {
@@ -303,9 +303,12 @@ func (m *Manager) OpenIQ(q IQRequest) (*IQStream, error) {
 			return nil, errors.New("give a radio or a freq")
 		}
 		for _, c := range m.allRadios() {
-			if c.Covers(float64(q.Freq), 0.8*float64(q.Rate)) {
+			if c.Clean(float64(q.Freq), 0.8*float64(q.Rate)) {
 				r = c
 				break
+			}
+			if r == nil && c.Covers(float64(q.Freq), 0.8*float64(q.Rate)) {
+				r = c // the edge of a window, unless another has it clean
 			}
 		}
 		if r == nil {
@@ -341,11 +344,11 @@ func (m *Manager) OpenIQ(q IQRequest) (*IQStream, error) {
 		return max(1, uint64(math.Round(q.Seconds*float64(s.Rate))))
 	}
 	// began is when a block was taken, or zero while that is not yet known.
-	began := func(delay float64) time.Time {
+	began := func(at time.Time, delay float64) time.Time {
 		if !r.clock.ready() {
 			return time.Time{}
 		}
-		return r.at.Add(-time.Duration(delay * 1e9))
+		return at.Add(-time.Duration(delay * 1e9))
 	}
 	if whole {
 		s.Center, s.Rate = st.Freq, st.Rate
@@ -355,7 +358,7 @@ func (m *Manager) OpenIQ(q IQRequest) (*IQStream, error) {
 		}
 		s.stop = r.addRaw(&rawTap{fn: func(iq []complex64, _ uint64, rate uint32) {
 			if rate == s.Rate { // a changed rate must not be mislabelled
-				s.take(iq, began(0))
+				s.take(iq, began(r.at, 0))
 			}
 		}, gap: s.gap})
 		return s, nil
@@ -377,7 +380,7 @@ func (m *Manager) OpenIQ(q IQRequest) (*IQStream, error) {
 	delay := check.Delay()
 	s.req.count = length()
 	s.tap = &bandTap{freq: float64(s.Center), rate: int(q.Rate), pass: pass, gap: s.gap,
-		fn: func(iq []complex64) { s.take(iq, began(delay)) }}
+		fn: func(iq []complex64, at time.Time) { s.take(iq, began(at, delay)) }}
 	s.stop = r.addBand(s.tap)
 	return s, nil
 }

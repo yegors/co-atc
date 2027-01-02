@@ -7,12 +7,14 @@
 package radio
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,11 +30,15 @@ type Config struct {
 	Gains   map[string]int `json:"gains"`
 	PPM     float64        `json:"ppm"` // clock error: positive if signals appear too high
 	Label   string         `json:"label"`
-	Antenna string         `json:"antenna"`  // what is connected; shown to users
-	TCPPort int            `json:"tcp_port"` // rtl_tcp compatible server, 0 = off
+	Antenna string         `json:"antenna"`         // name of the Gear it is connected to
+	Chain   []string       `json:"chain,omitempty"` // names of the Gear between them, from the antenna on
+	Notes   string         `json:"notes,omitempty"` // whatever people want to remember
+	Model   string         `json:"model,omitempty"` // as last recognized
+	TCPPort int            `json:"tcp_port"`        // rtl_tcp compatible server, 0 = off
 	VFO     *VFO           `json:"vfo,omitempty"`
 	BiasTee bool           `json:"bias_tee"` // power on the antenna line, for an amplifier up there
 	Auto    bool           `json:"auto"`     // locked to the airband: co-atc chooses the frequency within it
+	Stay    bool           `json:"stay"`     // with Auto: it stays where it is, and the others are placed around it
 }
 
 // VFO is how a radio was last used for listening. Each radio remembers its
@@ -84,6 +90,7 @@ type Radio struct {
 	end                 context.CancelFunc
 
 	list   []*bandTap // scratch of serve
+	due    []moment   // scratch of take
 	taps   sync.Mutex // guards consumers; held while a block is processed
 	raw    map[*rawTap]struct{}
 	bands  map[*bandTap]struct{}
@@ -101,11 +108,11 @@ type Radio struct {
 		samples, lost, clipped, skipped uint64
 		energy                          float64
 		measured                        int
-		busy                            time.Duration
+		busy, transforms                time.Duration // the slower one limits the radio
 	}
 }
 
-// Taps run on the radio's goroutine and may read Radio.at. gap, if set, tells
+// Raw taps run on the radio's goroutine and may read Radio.at. gap, if set, tells
 // that samples are missing: immediately before the next ones, or, if ago is
 // not 0, about that many of the radio's samples earlier.
 type rawTap struct {
@@ -114,11 +121,14 @@ type rawTap struct {
 }
 
 // bandTap receives one narrow band, cut from the wide stream.
+//
+// A block of samples holds several transforms, and a tap gets all of them
+// before the next tap has its turn. at is when the samples were taken.
 type bandTap struct {
 	freq   float64
 	rate   int
 	pass   float64
-	fn     func(iq []complex64)
+	fn     func(iq []complex64, at time.Time)
 	gap    func(lost, ago int, why string)
 	frame  func(x []complex64, rate int, offset float64) // optional look at the full FFT
 	copy   func(v verdict)                               // ten times a second: is this a copy of something else
@@ -247,7 +257,21 @@ func (r *Radio) stream(ctx context.Context) error {
 	r.recent = [10]float64{}
 	first := true
 	meter := time.Now()
-	return dev.Stream(ctx, func(iq []complex64, lost int, at time.Time) {
+	// Transforms are one stage and everything done with them is another, so a
+	// fast radio has two blocks in work at once. When the second falls behind,
+	// the first waits, and then the driver drops samples and says so.
+	type work struct {
+		frames dsp.Frames
+		lost   int
+		at     time.Time
+		behind int
+		spent  time.Duration
+	}
+	free, full, done := make(chan *work, 2), make(chan *work, 2), make(chan struct{})
+	for range cap(free) {
+		free <- new(work)
+	}
+	handle := func(w *work) {
 		if first {
 			first = false
 			meter = time.Now()
@@ -255,17 +279,46 @@ func (r *Radio) stream(ctx context.Context) error {
 			r.log.Info("radio running", "freq_mhz", float64(cfg.Freq)/1e6, "rate", cfg.Rate)
 		}
 		begin := time.Now()
-		r.block(bank, iq, lost, at)
+		r.take(&w.frames, w.behind, w.lost, w.at)
 		r.stats.busy += time.Since(begin)
+		r.stats.transforms += w.spent
 		if el := time.Since(meter); el >= time.Second {
 			r.publishStats(el)
 			meter = time.Now()
 		}
+	}
+	go func() {
+		defer close(done)
+		for w := range full {
+			handle(w)
+			free <- w
+		}
+	}()
+	err = dev.Stream(ctx, func(iq []complex64, lost int, at time.Time) {
+		w := <-free
+		begin := time.Now()
+		w.lost, w.at, w.behind = lost, at, bank.Pending()
+		bank.Transform(iq, &w.frames)
+		w.spent = time.Since(begin)
+		full <- w
 	})
+	close(full)
+	<-done
+	return err
 }
 
-// block runs on the device's worker goroutine for every buffer of samples.
+// block does both stages for one buffer of samples.
 func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Time) {
+	behind := bank.Pending()
+	var f dsp.Frames
+	bank.Transform(iq, &f)
+	r.take(&f, behind, lost, arrived)
+}
+
+// take hands out a buffer of samples and its transforms. behind is how many
+// older samples waited for the first of them.
+func (r *Radio) take(frames *dsp.Frames, behind, lost int, arrived time.Time) {
+	iq := frames.IQ
 	s := &r.stats
 	s.samples += uint64(len(iq))
 	s.lost += uint64(lost)
@@ -293,27 +346,53 @@ func (r *Radio) block(bank *dsp.Bank, iq []complex64, lost int, arrived time.Tim
 		t.fn(iq, r.center, r.rate)
 	}
 	hop := time.Second / 1000 // a transform's news is its second half
-	done := began.Add(-time.Duration(bank.Pending()) * time.Second / time.Duration(r.rate))
-	bank.Process(iq, func(x []complex64, seq int) {
+	done := began.Add(-time.Duration(behind) * time.Second / time.Duration(r.rate))
+	r.due = r.due[:0]
+	for i, x := range frames.X {
+		seq := frames.Seq + i
 		r.viewer.add(x, r.center, r.rate, r.skew)
-		r.at, done = done, done.Add(hop)
 		r.leak.process(x, seq)
-		r.serve(x, seq)
-		if seq&3 == 0 {
-			r.judge(x)
+		r.due = append(r.due, moment{x, seq, done, r.leak.active, r.leak.gain})
+		done = done.Add(hop)
+		// What the bands are told next must come after what they heard so far.
+		verdict := seq&3 == 0 && r.wanted() && r.mix.add(x)
+		if verdict || i == len(frames.X)-1 {
+			r.serve(r.due)
+			r.due = r.due[:0]
 		}
-	})
+		if verdict {
+			r.judge()
+		}
+	}
+}
+
+// moment is one transform with what every channel needs to know about it.
+type moment struct {
+	x     []complex64
+	seq   int
+	at    time.Time
+	clean bool // multiply speech with gain
+	gain  [leakLen]float32
 }
 
 // crowd is how many channels one goroutine serves. A radio may have a hundred,
 // too many for one core together with the transform.
-const crowd = 24
+const crowd = 32
 
-// serve gives one transform to every channel. They do not depend on each other.
-func (r *Radio) serve(x []complex64, seq int) {
+// serve gives some transforms to every channel. They do not depend on each
+// other. Each gets all its transforms in a row, because what it needs to
+// remember is then still in the processor's cache.
+func (r *Radio) serve(run []moment) {
 	r.list = r.list[:0]
 	for t := range r.bands {
 		r.list = append(r.list, t)
+	}
+	some := func(part []*bandTap) {
+		for _, t := range part {
+			for i := range run {
+				r.band(t, &run[i])
+			}
+		}
 	}
 	var wait sync.WaitGroup
 	for len(r.list) > crowd {
@@ -322,27 +401,26 @@ func (r *Radio) serve(x []complex64, seq int) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			for _, t := range part {
-				r.band(t, x, seq)
-			}
+			some(part)
 		}()
 	}
-	for _, t := range r.list {
-		r.band(t, x, seq)
-	}
+	some(r.list)
 	wait.Wait()
+}
+
+// wanted reports whether any band wants to know about copies.
+func (r *Radio) wanted() bool {
+	for t := range r.bands {
+		if t.copy != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // judge tells every band that wants to know whether it holds a copy of a
 // stronger signal.
-func (r *Radio) judge(x []complex64) {
-	some := false
-	for t := range r.bands {
-		some = some || t.copy != nil
-	}
-	if !some || !r.mix.add(x) {
-		return
-	}
+func (r *Radio) judge() {
 	r.mix.find()
 	r.leak.look(&r.mix, int(r.rate))
 	for t := range r.bands {
@@ -357,7 +435,8 @@ func (r *Radio) judge(x []complex64) {
 	}
 }
 
-func (r *Radio) band(t *bandTap, x []complex64, seq int) {
+func (r *Radio) band(t *bandTap, m *moment) {
+	x, seq := m.x, m.seq
 	offset := (t.freq - float64(r.center)) * r.skew
 	was := t.on
 	t.on = math.Abs(offset)+t.pass/2 < float64(r.rate)/2
@@ -380,12 +459,12 @@ func (r *Radio) band(t *bandTap, x []complex64, seq int) {
 		t.frame(x, int(r.rate), offset)
 	}
 	z := t.slice.Take(x, seq)
-	if t.speech && r.leak.active && len(z) == leakLen {
-		for i, g := range r.leak.gain {
+	if t.speech && m.clean && len(z) == leakLen {
+		for i, g := range m.gain {
 			z[i] *= complex(g, 0)
 		}
 	}
-	t.fn(z)
+	t.fn(z, m.at)
 }
 
 // gap tells every consumer about missing samples. The caller holds r.taps.
@@ -427,14 +506,14 @@ func (r *Radio) publishStats(el time.Duration) {
 		h.Level = 10 * math.Log10(s.energy/float64(s.measured)+1e-12)
 		h.Clipping = float64(s.clipped) / float64(s.measured)
 	}
-	h.Load = s.busy.Seconds() / el.Seconds()
+	h.Load = max(s.busy, s.transforms).Seconds() / el.Seconds()
 	h.Broadcasts = r.leak.list(r.skew)
 	dev := r.dev
 	r.mu.Unlock()
 	if d, ok := dev.(sdr.Overruns); ok {
 		go r.countOverruns(d, el) // a USB request may take a while
 	}
-	r.stats.samples, s.lost, s.skipped, s.clipped, s.energy, s.measured, s.busy = 0, 0, 0, 0, 0, 0, 0
+	r.stats.samples, s.lost, s.skipped, s.clipped, s.energy, s.measured, s.busy, s.transforms = 0, 0, 0, 0, 0, 0, 0, 0
 }
 
 func (r *Radio) countOverruns(d sdr.Overruns, el time.Duration) {
@@ -507,17 +586,20 @@ type Change struct {
 	PPM     *float64       `json:"ppm"`
 	Label   *string        `json:"label"`
 	Antenna *string        `json:"antenna"`
+	Chain   *[]string      `json:"chain"`
+	Notes   *string        `json:"notes"`
 	TCPPort *int           `json:"tcp_port"`
 	VFO     *VFO           `json:"vfo"`
 	BiasTee *bool          `json:"bias_tee"`
 	Auto    *bool          `json:"auto"`
+	Stay    *bool          `json:"stay"`
 	Who     string         `json:"who"` // must match the reservation, if any
 }
 
 func (r *Radio) apply(c Change) (Config, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil || c.BiasTee != nil
+	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil || c.Stay != nil || c.BiasTee != nil
 	if touches && r.hold.active() && r.hold.Who != c.Who {
 		return r.cfg, &ReservedError{r.hold}
 	}
@@ -538,6 +620,10 @@ func (r *Radio) apply(c Change) (Config, error) {
 	if c.Auto != nil {
 		next.Auto = *c.Auto
 	}
+	if c.Stay != nil {
+		next.Stay = *c.Stay
+	}
+	next.Stay = next.Stay && next.Auto // the others stay anyway
 	if c.BiasTee != nil {
 		if *c.BiasTee && len(r.caps.Rates) > 0 && !r.caps.BiasTee {
 			return r.cfg, errors.New("this radio cannot power an antenna")
@@ -555,6 +641,15 @@ func (r *Radio) apply(c Change) (Config, error) {
 	}
 	if c.Antenna != nil {
 		next.Antenna = *c.Antenna
+	}
+	if c.Chain != nil {
+		next.Chain = slices.Clone(*c.Chain)
+	}
+	if c.Notes != nil {
+		if len(*c.Notes) > 10000 {
+			return r.cfg, errors.New("these notes are too long")
+		}
+		next.Notes = *c.Notes
 	}
 	if c.TCPPort != nil {
 		next.TCPPort = *c.TCPPort
@@ -649,6 +744,14 @@ func (r *Radio) adopt(next Config) error {
 func (r *Radio) Covers(freq, width float64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.health.State == "running" && r.cfg.covers(freq, width, 1)
+}
+
+// Clean says whether that lies away from the edges of the window as well, where
+// filters weaken what arrives.
+func (r *Radio) Clean(freq, width float64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.health.State == "running" && r.cfg.covers(freq, width, r.caps.Usable)
 }
 
@@ -661,8 +764,8 @@ func (c Config) hardwareFreq() uint64 {
 // so that a signal appears further from the centre than it is.
 func (c Config) skew() float64 { return 1 + c.PPM/1e6 }
 
-func (c Config) covers(freq, width, usable float64) bool {
-	return math.Abs(freq-float64(c.Freq))+width/2 <= float64(c.Rate)/2*usable
+func (c Config) covers(freq, width, share float64) bool {
+	return math.Abs(freq-float64(c.Freq))+width/2 <= float64(c.Rate)/2*share
 }
 
 func (r *Radio) addBand(t *bandTap) (remove func()) {
@@ -707,11 +810,15 @@ type Status struct {
 	GainsNow map[string]int `json:"gains_now"`
 }
 
+// model is what kind of radio this is. The caller holds r.mu.
+func (r *Radio) model() string { return cmp.Or(r.caps.Model, r.cfg.Model, r.info.Type) }
+
 func (r *Radio) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := Status{Info: r.info, Config: r.cfg, Connected: r.connected || r.health.State == "running", Caps: r.caps, Health: r.health}
-	s.Gains, s.GainsNow = maps.Clone(r.cfg.Gains), map[string]int{}
+	s.Gains, s.GainsNow, s.Chain = maps.Clone(r.cfg.Gains), map[string]int{}, slices.Clone(r.cfg.Chain)
+	s.Config.Model = r.model()
 	for name, v := range r.cfg.Gains {
 		s.GainsNow[name] = r.trimmed(name, v)
 	}

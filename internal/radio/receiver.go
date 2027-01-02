@@ -259,7 +259,7 @@ func (rx *Receiver) attach(r *Radio) {
 	pass := cfg.Mode.Span(cfg.Width)
 	tap := &bandTap{
 		freq: float64(cfg.Freq), rate: cfg.Mode.ChannelRate(), pass: min(pass*1.7, float64(cfg.Mode.ChannelRate())*0.9),
-		fn: func(z []complex64) { rx.samples(z, r.at) },
+		fn: rx.samples,
 		frame: func(x []complex64, rate int, offset float64) {
 			rx.mu.Lock()
 			if n, ok := rx.noise.Add(x, rate, offset); ok {
@@ -315,13 +315,13 @@ func (rx *Receiver) support(radios []*Radio) {
 		}
 		h := &helper{radio: r, det: dsp.NewDetector(width), freq: freq}
 		h.remove = r.addBand(&bandTap{freq: freq, rate: dsp.AudioRate, pass: min(width*1.7, dsp.AudioRate*.9), speech: true,
-			fn: func(z []complex64) {
+			fn: func(z []complex64, at time.Time) {
 				h.det.Process(z, &h.soft)
 				if h.copy.of != 0 {
 					h.soft = dsp.Soft{Power: 1}
 				}
 				rx.mu.Lock()
-				h.feed.Write(&h.soft, r.at.Sub(epoch).Seconds()-float64(dsp.DetectorDelay)/dsp.AudioRate)
+				h.feed.Write(&h.soft, at.Sub(epoch).Seconds()-float64(dsp.DetectorDelay)/dsp.AudioRate)
 				rx.mu.Unlock()
 			},
 			copy: func(of verdict) { h.copy.hear(of) },

@@ -24,7 +24,7 @@ func TestBroadcastIsRemoved(t *testing.T) {
 	}
 	var out [2][]complex64
 	for i := range out {
-		r.bands[&bandTap{freq: 125.1e6, rate: leakRate, pass: 10000, speech: i == 1, copy: func(verdict) {}, fn: func(z []complex64) { out[i] = append(out[i], z...) }}] = struct{}{}
+		r.bands[&bandTap{freq: 125.1e6, rate: leakRate, pass: 10000, speech: i == 1, copy: func(verdict) {}, fn: func(z []complex64, _ time.Time) { out[i] = append(out[i], z...) }}] = struct{}{}
 	}
 	rnd := rand.New(rand.NewSource(1))
 	noise := make([]complex64, 1<<16)
@@ -81,12 +81,12 @@ func TestBroadcastIsRemoved(t *testing.T) {
 
 // Without a station nothing is found and nothing is touched.
 func TestNoBroadcast(t *testing.T) {
-	g := ghosts{acc: make([]float64, 8000)}
+	g := ghosts{acc: make([]float32, 8000)}
 	rnd := rand.New(rand.NewSource(2))
 	b := newBroadcasts()
 	for range 300 {
 		for i := range g.acc {
-			g.acc[i] = 1 + rnd.Float64()
+			g.acc[i] = 1 + rnd.Float32()
 		}
 		for _, k := range []int{200, 900, 7000, 5000} {
 			g.acc[k] = 1e5

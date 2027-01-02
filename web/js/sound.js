@@ -1,6 +1,6 @@
 // The sound part of the desk in the right column: who is speaking, how loud
 // it leaves the computer, which channels are monitored.
-import { $, el, icon, sync, text, mhz, ago, store } from './util.js';
+import { $, el, icon, sync, text, mhz, ago, store, frames } from './util.js';
 import { state, on, realNow, seconds } from './live.js';
 import { audio } from './audio.js';
 import { said } from './deck.js';
@@ -65,8 +65,7 @@ function draw() {
 // level traces what leaves the computer, after volume and limiter.
 let last = 0;
 function level(t) {
-  requestAnimationFrame(level);
-  if (!active || document.hidden || t - last < STEP) return;
+  if (t - last < STEP - 4) return;
   last = t - last > 1000 ? t : last + STEP;
   if (audio.out && tap !== audio.out) { tap = audio.out; data = new Float32Array(tap.fftSize); }
   let sum = 0;
@@ -92,5 +91,5 @@ export function start() {
   $('sig-fold').onclick = () => shut(!$('sig').classList.contains('shut')); shut(!!store('sig-shut'));
   on('receivers receiver listening clip tuned', draw);
   setInterval(draw, 250);
-  requestAnimationFrame(level);
+  frames(STEP / 2, () => active, level); // twice as often, so that every step of time gets its bar
 }

@@ -1,5 +1,5 @@
 // Looking at the past: tracks from the history, played like live traffic.
-import { $, el, icon, text, api, zulu, pad } from './util.js';
+import { $, el, icon, text, api, zulu, pad, frames } from './util.js';
 import { state, live, emit, realNow, choose, phases } from './live.js';
 import { bearing, distance } from './geo.js';
 
@@ -74,14 +74,10 @@ export function start() {
   $('rp-span').onchange = e => { tracks = null; load(+e.target.value); };
   $('rp-speed').onchange = e => { speed = +e.target.value; };
   $('rp-close').onclick = toggleReplay;
-  const tick = t => {
-    requestAnimationFrame(tick);
+  frames(40, () => state.replay && tracks && playing, t => {
     const dt = Math.min(.2, (t - last) / 1000);
-    if (t - last < 40) return;
     last = t;
-    if (!state.replay || !tracks || !playing) return;
     if (state.replay.t >= to - 1) { playing = false; draw(); return; }
     seek(state.replay.t + dt * speed);
-  };
-  requestAnimationFrame(tick);
+  });
 }
