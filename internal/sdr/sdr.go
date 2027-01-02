@@ -16,6 +16,7 @@ type Info struct {
 	ID     string `json:"id"` // driver and serial, stable across ports
 	Driver string `json:"driver"`
 	Name   string `json:"name"`
+	Type   string `json:"-"` // maker and product for people, as far as USB tells
 	Serial string `json:"serial"`
 	Port   string `json:"port"`
 	usb    usb.DeviceInfo
@@ -34,6 +35,7 @@ type Gain struct {
 
 // Caps describes what a radio can do.
 type Caps struct {
+	Model   string   `json:"-"` // if only the opened device tells it
 	MinFreq uint64   `json:"min_freq"`
 	MaxFreq uint64   `json:"max_freq"`
 	Rates   []uint32 `json:"rates"`
@@ -88,11 +90,25 @@ func List() ([]Info, error) {
 			if serial == "" {
 				serial = u.Port
 			}
-			out = append(out, Info{ID: d.name + "-" + serial, Driver: d.name, Name: u.ProductName, Serial: serial, Port: u.Port, usb: u})
+			out = append(out, Info{ID: d.name + "-" + serial, Driver: d.name, Name: u.ProductName, Type: typeOf(u), Serial: serial, Port: u.Port, usb: u})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// typeOf names a device as its maker does.
+func typeOf(u usb.DeviceInfo) string {
+	switch u.Manufacturer {
+	case "RTLSDRBlog":
+		return "RTL-SDR " + u.ProductName
+	case "Nooelec":
+		return "Nooelec " + u.ProductName
+	}
+	if u.ProductName == "AIRSPY" { // all of them say so
+		return "Airspy"
+	}
+	return u.ProductName
 }
 
 // Open opens a radio returned by List.

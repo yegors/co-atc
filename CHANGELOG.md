@@ -19,7 +19,8 @@ A complete rewrite. co-atc now runs the radios itself and needs no other program
 - Winds aloft measured by aircraft.
 - Satellites, with an L-band antenna: messages from ground stations to aircraft through Inmarsat, safety broadcasts to ships, Iridium satellites passing over, and how well GPS arrives. Signals nobody can read are listed as such.
 - Radios that are gone can be removed from the list.
-- A list of antennas with their best frequency range. Every radio shows which one it is connected to, and says so when it is tuned outside that range.
+- Radios as cards that open and close on their own. Closed, they show name, model, frequency, range, antenna, what is in the line, and live spectrum, speech and level. Open, every setting at once, with a minute of health and room for notes.
+- A list of equipment: antennas, filters, amplifiers and splitters with their frequency ranges. Each radio has a signal path made of it, and says so when it is tuned to where its antenna is poor or a filter blocks.
 - LAN API: raw IQ with start times and known gaps, recordings, audio, spectrum, events, 24 hours of raw messages, rtl_tcp and Beast.
 - Settings in the browser, applied at once.
 - Antenna power (bias tee) for each radio, for an amplifier fed through its cable. Off by default.

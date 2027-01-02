@@ -7,12 +7,14 @@
 package radio
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,8 +30,11 @@ type Config struct {
 	Gains   map[string]int `json:"gains"`
 	PPM     float64        `json:"ppm"` // clock error: positive if signals appear too high
 	Label   string         `json:"label"`
-	Antenna string         `json:"antenna"`  // name of the Aerial it is connected to
-	TCPPort int            `json:"tcp_port"` // rtl_tcp compatible server, 0 = off
+	Antenna string         `json:"antenna"`         // name of the Gear it is connected to
+	Chain   []string       `json:"chain,omitempty"` // names of the Gear between them, from the antenna on
+	Notes   string         `json:"notes,omitempty"` // whatever people want to remember
+	Model   string         `json:"model,omitempty"` // as last recognized
+	TCPPort int            `json:"tcp_port"`        // rtl_tcp compatible server, 0 = off
 	VFO     *VFO           `json:"vfo,omitempty"`
 	BiasTee bool           `json:"bias_tee"` // power on the antenna line, for an amplifier up there
 	Auto    bool           `json:"auto"`     // locked to the airband: co-atc chooses the frequency within it
@@ -552,6 +557,8 @@ type Change struct {
 	PPM     *float64       `json:"ppm"`
 	Label   *string        `json:"label"`
 	Antenna *string        `json:"antenna"`
+	Chain   *[]string      `json:"chain"`
+	Notes   *string        `json:"notes"`
 	TCPPort *int           `json:"tcp_port"`
 	VFO     *VFO           `json:"vfo"`
 	BiasTee *bool          `json:"bias_tee"`
@@ -600,6 +607,15 @@ func (r *Radio) apply(c Change) (Config, error) {
 	}
 	if c.Antenna != nil {
 		next.Antenna = *c.Antenna
+	}
+	if c.Chain != nil {
+		next.Chain = slices.Clone(*c.Chain)
+	}
+	if c.Notes != nil {
+		if len(*c.Notes) > 10000 {
+			return r.cfg, errors.New("these notes are too long")
+		}
+		next.Notes = *c.Notes
 	}
 	if c.TCPPort != nil {
 		next.TCPPort = *c.TCPPort
@@ -752,11 +768,15 @@ type Status struct {
 	GainsNow map[string]int `json:"gains_now"`
 }
 
+// model is what kind of radio this is. The caller holds r.mu.
+func (r *Radio) model() string { return cmp.Or(r.caps.Model, r.cfg.Model, r.info.Type) }
+
 func (r *Radio) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := Status{Info: r.info, Config: r.cfg, Connected: r.connected || r.health.State == "running", Caps: r.caps, Health: r.health}
-	s.Gains, s.GainsNow = maps.Clone(r.cfg.Gains), map[string]int{}
+	s.Gains, s.GainsNow, s.Chain = maps.Clone(r.cfg.Gains), map[string]int{}, slices.Clone(r.cfg.Chain)
+	s.Config.Model = r.model()
 	for name, v := range r.cfg.Gains {
 		s.GainsNow[name] = r.trimmed(name, v)
 	}

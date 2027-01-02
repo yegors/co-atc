@@ -7,7 +7,8 @@ import { audio } from './audio.js';
 import { Scope, Channel, Meter, sound, palettes, bands, bandAt } from './waterfall.js';
 import { distance } from './geo.js';
 import * as meaning from './meaning.js';
-import { tuneTo as tune, ask, badge, change, edit, losses, modes, khz, title, saved, running, covers, stateWord, which } from './radios.js';
+import { tuneTo as tune, ask, badge, change, edit, losses, modes, khz, title, saved, running, covers, which } from './radios.js';
+import { stateWord } from './rack.js';
 
 const steps = [10, 100, 1000, 5000, 25000 / 3, 10000, 12500, 25000, 50000, 100000, 200000, 1000000];
 // What is usual at a frequency.

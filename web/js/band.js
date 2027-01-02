@@ -87,16 +87,21 @@ function frame(now) {
   if (cursor && !drag) { g.fillStyle = '#e9f1ef66'; g.fillRect(Math.round(cursor[0]), 0, 1, base); }
   readout(w);
 }
+// outline makes a path of what a radio receives across its window, if that is fresh.
+export function outline(g, r, a, y, w, h) {
+  const f = feeds.get(r.id);
+  if (!f?.smooth || performance.now() - f.at > 2000) return false; // nothing old is drawn
+  let top = 0; for (const v of f.smooth) if (v > top) top = v;
+  const want = Math.max(30, (top - f.floor) / 2 + 4), use = r.caps.usable || .9; f.tall = f.tall ? f.tall + (want - f.tall) * .05 : want;
+  g.beginPath(); g.moveTo(a, y + h);
+  for (let x = 0; x <= w; x++) { const i0 = Math.floor((.5 - use / 2 + x / w * use) * 512), i1 = Math.max(i0 + 1, Math.ceil((.5 - use / 2 + (x + 1) / w * use) * 512)); let m = 0; for (let i = i0; i < Math.min(512, i1); i++) m = Math.max(m, f.smooth[i]); g.lineTo(a + x, y + h - Math.max(0, Math.min(1, (m - f.floor + 4) / 2 / f.tall)) * (h - 3)); }
+  g.lineTo(a + w, y + h); g.closePath();
+  return true;
+}
 function window_(g, b, chosen) {
-  const { r, a, e, y, h } = b, c = colorOf(r), f = feeds.get(r.id), w = e - a;
+  const { r, a, e, y, h } = b, c = colorOf(r), w = e - a;
   g.fillStyle = chosen ? '#12201f' : '#0b1417'; g.fillRect(a, y, w, h);
-  if (f?.smooth && performance.now() - f.at < 2000) { // nothing old is drawn
-    let top = 0; for (const v of f.smooth) if (v > top) top = v;
-    const want = Math.max(30, (top - f.floor) / 2 + 4), use = r.caps.usable || .9; f.tall = f.tall ? f.tall + (want - f.tall) * .05 : want;
-    g.beginPath(); g.moveTo(a, y + h);
-    for (let x = 0; x <= w; x++) { const i0 = Math.floor((.5 - use / 2 + x / w * use) * 512), i1 = Math.max(i0 + 1, Math.ceil((.5 - use / 2 + (x + 1) / w * use) * 512)); let m = 0; for (let i = i0; i < Math.min(512, i1); i++) m = Math.max(m, f.smooth[i]); g.lineTo(a + x, y + h - Math.max(0, Math.min(1, (m - f.floor + 4) / 2 / f.tall)) * (h - 3)); }
-    g.lineTo(e, y + h); g.closePath(); g.fillStyle = c; g.globalAlpha = chosen ? .42 : .2; g.fill(); g.globalAlpha = 1;
-  }
+  if (outline(g, r, a, y, w, h)) { g.fillStyle = c; g.globalAlpha = chosen ? .42 : .2; g.fill(); g.globalAlpha = 1; }
   g.strokeStyle = c; g.lineWidth = chosen ? 2 : 1; g.globalAlpha = chosen ? 1 : .6; g.strokeRect(a + .5, y + .5, w - 1, h - 1); g.globalAlpha = 1;
   const name = r.label || r.name, y2 = y + 2;
   g.fillStyle = c; g.fillRect(a + 2, y2, 14, Math.min(14, h - 4)); g.fillStyle = '#04100a'; g.font = `700 11px ${SANS}`; g.textAlign = 'center'; g.fillText(b.n, a + 9, y2 + 11);

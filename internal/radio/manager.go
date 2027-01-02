@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"sort"
 	"strconv"
@@ -185,7 +186,23 @@ func (m *Manager) housekeeping() {
 				r.log.Error("restoring radio after reservation", "error", err)
 			}
 		}
+		var learned *Config
+		if now := r.model(); now != r.cfg.Model && r.connected {
+			r.cfg.Model = now
+			keep := r.cfg
+			if r.saved != nil {
+				r.saved.Model = now
+				keep = *r.saved
+			}
+			keep.Gains = maps.Clone(keep.Gains)
+			learned = &keep
+		}
 		r.mu.Unlock()
+		if learned != nil {
+			if err := m.store.Put(kindRadio, r.ID, learned); err != nil {
+				r.log.Error("saving the model", "error", err)
+			}
+		}
 	}
 	m.mu.Lock()
 	var gone []*Receiver
@@ -301,6 +318,9 @@ func (m *Manager) Tune(id string, c Change) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	if err := m.fits(c); err != nil {
+		return Status{}, err
+	}
 	cfg, err := r.apply(c)
 	if err != nil {
 		return Status{}, err
@@ -308,7 +328,7 @@ func (m *Manager) Tune(id string, c Change) (Status, error) {
 	r.mu.Lock()
 	temporary := r.saved != nil
 	if temporary { // names and ports are not part of the borrowed state
-		r.saved.Label, r.saved.Antenna, r.saved.TCPPort, r.saved.VFO = cfg.Label, cfg.Antenna, cfg.TCPPort, cfg.VFO
+		r.saved.Label, r.saved.Antenna, r.saved.Chain, r.saved.Notes, r.saved.TCPPort, r.saved.VFO = cfg.Label, cfg.Antenna, cfg.Chain, cfg.Notes, cfg.TCPPort, cfg.VFO
 		cfg = *r.saved
 	}
 	r.mu.Unlock()

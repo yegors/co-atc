@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/yegors/co-atc/internal/usb"
@@ -92,8 +93,20 @@ func (d *airspy) init() error {
 
 func (d *airspy) Info() Info { return d.info }
 
+// model goes by the sample rates on offer: over USB all Airspys look alike.
+func (d *airspy) model() string {
+	switch {
+	case slices.Contains(d.rates, 6e6):
+		return "Airspy Mini"
+	case slices.Contains(d.rates, 10e6):
+		return "Airspy R2"
+	}
+	return ""
+}
+
 func (d *airspy) Caps() Caps {
 	return Caps{
+		Model:   d.model(),
 		MinFreq: 24e6, MaxFreq: 1800e6, Rates: d.rates,
 		Gains: []Gain{
 			{Name: "lna", Min: 0, Max: 14, Step: 1, Default: 10},

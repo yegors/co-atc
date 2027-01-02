@@ -5,7 +5,7 @@ import { distance, bearing } from './geo.js';
 export const state = {
   online: false, skew: 0,
   settings: null, area: null, status: null, weather: null,
-  radios: [], receivers: [], antennas: [],
+  radios: [], receivers: [], gear: [],
   aircraft: new Map(), trails: new Map(), // what is shown: live, or a replay
   selected: null,
   replay: null, // { t } while looking at the past
@@ -86,7 +86,7 @@ export function start() {
         }
         case 'runways': if (state.status) state.status.runways = data; break;
         case 'status': state.skew = Date.now() - Date.parse(data.now); state.status = data; break;
-        case 'settings': case 'area': case 'weather': case 'radios': case 'receivers': case 'antennas': state[type] = data;
+        case 'settings': case 'area': case 'weather': case 'radios': case 'receivers': case 'gear': state[type] = data;
       }
       emit(type, data);
     },

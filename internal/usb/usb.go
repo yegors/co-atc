@@ -47,12 +47,12 @@ var ErrGone = errors.New("usb device disconnected")
 
 // DeviceInfo identifies a connected device.
 type DeviceInfo struct {
-	Vendor, Product uint16
-	Serial          string
-	ProductName     string
-	Port            string // physical location, e.g. "1-2.1"
-	SpeedMbit       int
-	node            string
+	Vendor, Product           uint16
+	Serial                    string
+	Manufacturer, ProductName string
+	Port                      string // physical location, e.g. "1-2.1"
+	SpeedMbit                 int
+	node                      string
 }
 
 // List returns the connected devices for which match returns true.
@@ -77,7 +77,7 @@ func List(match func(vendor, product uint16) bool) ([]DeviceInfo, error) {
 		speed, _ := strconv.Atoi(read("speed"))
 		out = append(out, DeviceInfo{
 			Vendor: uint16(v), Product: uint16(p),
-			Serial: read("serial"), ProductName: read("product"),
+			Serial: read("serial"), Manufacturer: read("manufacturer"), ProductName: read("product"),
 			Port: filepath.Base(dir), SpeedMbit: speed,
 			node: fmt.Sprintf("/dev/bus/usb/%03d/%03d", bus, dev),
 		})

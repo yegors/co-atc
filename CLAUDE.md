@@ -33,7 +33,7 @@ The web files are built into the binary, so UI changes need a build too. There i
 | `internal/weather`, `internal/cloud` | internet sources, all optional |
 | `internal/core` | connects everything; settings; assistant tools |
 | `internal/server` | HTTP and WebSocket API |
-| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` page: one selected radio, `band` frequency bar, `receiver` (+ `waterfall`) always visible, and below it the views `airband`, `datalink`, `adsb`, `satellite`; right column with the radios and the desk: signal (`receiver`, `meaning`) and `sound`; `split` draggable borders, `speakers` colours, `tip` explanations of terms, `live` shared state, `geo` calculations |
+| `web` | interface: plain ES modules on canvas. `scope` map and aircraft, `traffic` and `flight` right panel, `deck` radio strip, `radios` page: one selected radio, `band` frequency bar, `receiver` (+ `waterfall`) always visible, and below it the views `airband`, `datalink`, `adsb`, `satellite`; right column with the radios (`rack`, their cards; `gear`, antennas and what is in the line) and the desk: signal (`receiver`, `meaning`) and `sound`; `split` draggable borders, `speakers` colours, `tip` explanations of terms, `live` shared state, `geo` calculations |
 
 ## Rules
 
