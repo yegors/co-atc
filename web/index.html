@@ -24,6 +24,7 @@
     <div class="opt1"><dt>CAT</dt><dd id="wx-cat">–</dd></div>
   </dl>
   <div id="wx-buttons"><button type="button" data-wx="metar">METAR</button><button type="button" data-wx="taf">TAF</button><button type="button" data-wx="notam">NOTAM<em id="notam-n">0</em></button><button type="button" data-wx="winds">WINDS</button></div>
+  <div id="find"><input id="find-text" type="search" autocomplete="off" placeholder="Frequency, channel or navaid" title="Tune to a frequency, channel or navaid. Or just type a number" aria-label="Go to frequency, channel or navaid" aria-expanded="false" aria-controls="find-list"><div id="find-list" class="pop" hidden></div></div>
   <span id="health" role="status"><i></i><span></span></span>
   <div id="clocks"><time><span id="utc"></span><small>UTC</small></time><time class="local"><span id="local"></span><small>LCL</small></time></div>
 </header>
@@ -36,10 +37,6 @@
     <div id="display" class="pop" hidden></div>
     <div id="alerts" aria-live="polite" hidden></div>
     <div id="place" class="pop" hidden></div>
-    <section id="wx" class="pop" aria-label="Weather" hidden>
-      <header><div id="wx-tabs" class="tabs" role="tablist"><button type="button" role="tab" data-tab="metar">METAR</button><button type="button" role="tab" data-tab="taf">TAF</button><button type="button" role="tab" data-tab="notam">NOTAM</button><button type="button" role="tab" data-tab="winds">Winds aloft</button></div><button id="wx-close" type="button" class="tool" aria-label="Close"></button></header>
-      <div id="wx-body"></div>
-    </section>
     <section id="comms" class="pop" aria-label="Channels and log" hidden>
       <header><h2 id="comms-title"></h2><input id="log-search" type="search" placeholder="Search" aria-label="Search the log"><button id="comms-close" type="button" class="tool" aria-label="Close"></button></header>
       <ul id="comms-channels"></ul>
@@ -100,10 +97,9 @@
 
 <main id="radios" data-stage="airband">
   <section id="band" aria-label="Frequency bar">
-    <div class="line"><div id="find"><input id="find-text" type="search" autocomplete="off" placeholder="Go to frequency, channel or navaid" aria-label="Go to frequency, channel or navaid" aria-expanded="false" aria-controls="find-list"><div id="find-list" class="pop" hidden></div></div><span id="bd-at"></span>
-      <ul id="bd-key" aria-label="Colours of the radios"><li style="--c:var(--go)">Airband</li><li style="--c:var(--set)">ADS-B</li><li style="--c:var(--dial)">Free</li><li style="--c:var(--warn)">Reserved</li></ul></div>
     <div id="bd-names" role="group" aria-label="Bands"></div>
     <canvas id="band-view" aria-label="Where the radios are. Click a window to choose its radio, elsewhere to tune"></canvas>
+    <span id="bd-at"></span>
   </section>
   <i class="split" data-size="--band" data-of="band" data-dir="y" data-from="start"></i>
 
@@ -178,7 +174,7 @@
   <i class="split" data-size="--crew" data-of="crew" data-dir="x" data-from="end"></i>
 
   <aside id="crew" aria-label="Radios, signal and sound">
-    <header id="rack-head"><h2>Radios</h2><span id="rack-sum"></span><button id="rack-gear" type="button">Equipment</button><button id="rack-all" type="button" class="tool"></button></header>
+    <header id="rack-head"><h2>Radios</h2><span id="rack-sum"></span><ul id="bd-key" aria-label="Colours of the radios"><li style="--c:var(--go)">Airband</li><li style="--c:var(--set)">ADS-B</li><li style="--c:var(--free)">Free</li><li style="--c:var(--warn)">Reserved</li></ul><button id="rack-gear" type="button" class="tool" aria-label="Equipment" data-tip="Equipment: antennas, filters, amplifiers and splitters"></button></header>
     <ul id="radio-cards"></ul>
     <i class="split" data-size="--desk" data-of="desk" data-dir="y" data-from="end"></i>
     <div id="desk">
@@ -205,6 +201,10 @@
 </main>
 
 <main id="settings"><div id="settings-forms"></div></main>
+<section id="wx" class="pop" aria-label="Weather" hidden>
+  <header><div id="wx-tabs" class="tabs" role="tablist"><button type="button" role="tab" data-tab="metar">METAR</button><button type="button" role="tab" data-tab="taf">TAF</button><button type="button" role="tab" data-tab="notam">NOTAM</button><button type="button" role="tab" data-tab="winds">Winds aloft</button></div><button id="wx-close" type="button" class="tool" aria-label="Close"></button></header>
+  <div id="wx-body"></div>
+</section>
 <div id="toasts"></div>
 </body>
 </html>

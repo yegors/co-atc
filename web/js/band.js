@@ -25,7 +25,7 @@ const feeds = new Map(); // radio → { sock, smooth, floor, center, rate }
 let canvas, visible = false, o = {}, cursor = null, drag = null, boxes = [];
 const running = r => r.health.state === 'running';
 const half = r => r.rate / 2;
-export const colorOf = r => r.reservation ? '#ffb02e' : state.status?.adsb.radio === r.id ? '#5fe3f5' : r.auto ? '#4fe08a' : '#ffd042';
+export const colorOf = r => r.reservation ? '#ffb02e' : state.status?.adsb.radio === r.id ? '#5fe3f5' : r.auto ? '#4fe08a' : '#b9b4dc';
 
 function follow() {
   const want = visible ? state.radios.filter(running).map(r => r.id) : [];
@@ -109,6 +109,8 @@ function window_(g, b, chosen) {
 function near(x, w) { return state.receivers.filter(r => !r.temp && Math.abs(place(r.freq) * w - x) < 4).sort((a, b) => Math.abs(place(a.freq) * w - x) - Math.abs(place(b.freq) * w - x))[0]; }
 function readout(w) {
   if (!cursor) { text($('bd-at'), ''); return; }
+  const at = $('bd-at'), far = cursor[0] > w / 2; // beside the pointer, on the side with more room
+  at.style.left = far ? '' : `${cursor[0] + 12}px`; at.style.right = far ? `${w - cursor[0] + 12}px` : '';
   const b = over(...cursor), k = near(cursor[0], w), hz = drag?.radio ? drag.freq : k ? k.freq : inverse(cursor[0] / w);
   text($('bd-at'), drag?.radio ? `Let go to tune radio ${b?.n ?? ''} to ${mhz(hz, 1)} MHz` : [`${mhz(hz, k ? 3 : 1)} MHz`, k ? k.name : bandAt(hz) || segmentAt(hz)[5], b ? `${b.n} ${b.r.label || b.r.name}` : 'no radio here, click to tune one'].join('   '));
 }

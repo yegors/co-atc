@@ -52,5 +52,5 @@ export function start(changed) {
   const load = async () => { try { state.gear = await api('GET', '/gear'); changed(); } catch { /* tried again when the connection is back */ } };
   on('online', () => { if (state.online) load(); }); load();
   on('gear', changed);
-  $('rack-gear').onclick = open;
+  $('rack-gear').append(icon('antenna')); $('rack-gear').onclick = open;
 }

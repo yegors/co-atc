@@ -249,9 +249,8 @@ export function draw() {
   const sel = receiver.radio(), list = $('radio-cards');
   sync(list, state.radios, r => r.id, card, update);
   if (sel !== chosen) { chosen = sel; [...list.children].find(n => n.dataset.key === sel)?.firstChild.scrollIntoView({ block: 'nearest' }); }
-  const on = state.radios.filter(running).length, all = state.radios.length && state.radios.every(r => opened.has(r.id)), b = $('rack-all');
+  const on = state.radios.filter(running).length;
   text($('rack-sum'), on === state.radios.length ? `${on} on` : `${on} of ${state.radios.length} on`);
-  if (b.all !== all) { b.all = all; b.replaceChildren(icon(all ? 'up' : 'down')); b.setAttribute('aria-label', b.dataset.tip = all ? 'Close all' : 'Open all'); }
 }
 // remember keeps a minute of how every radio did, whether or not it is shown.
 export function remember() {
@@ -261,6 +260,5 @@ export function remember() {
 export function show(v) { active = v; draw(); }
 export function start() {
   gear.start(draw);
-  $('rack-all').onclick = () => { const close = state.radios.every(r => opened.has(r.id)); for (const r of state.radios) opened[close ? 'delete' : 'add'](r.id); store('rack', [...opened]); draw(); };
   frames(150, () => active, pictures);
 }

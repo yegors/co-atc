@@ -76,6 +76,7 @@ addEventListener('keydown', e => {
   // Buttons keep Space and Enter; Tab moves the focus unless the scope has it.
   const free = e.target === document.body || e.target.tagName === 'CANVAS';
   if (e.key === 'Tab' && !free || (e.key === ' ' || e.key === 'Enter') && !free) return;
+  if (e.key === 'Escape' && view() !== 'airspace' && wx.closeWx()) return;
   if (view() === 'radios') { radios.key(e); return; }
   if (view() !== 'airspace') return;
   if (e.key === ' ') { if (assistant.enabled()) { e.preventDefault(); if (!e.repeat) assistant.talk(); } return; }
