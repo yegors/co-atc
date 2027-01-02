@@ -184,18 +184,27 @@ function doing(r) {
   const n = saved().filter(x => covers(r, x.freq, 8000)).length;
   return [[n && `${n} channel${n === 1 ? '' : 's'}`, state.settings?.datalink?.enabled && covers(r, 136.8e6, 3e5) && 'VDL2', satellite.receives(r) && 'Satellites'].filter(Boolean).join(' + ') || band.segmentAt(r.freq)[3]];
 }
+// The antenna of a radio, as somebody entered it. Nothing here is measured.
+const aerial = r => state.antennas.find(a => a.name === r.antenna);
+const span = a => a?.high ? `${+(a.low / 1e6).toFixed(3)}–${+(a.high / 1e6).toFixed(3)} MHz` : '';
+const reach = r => span(aerial(r));
+const deaf = r => { const a = aerial(r); return running(r) && !!a?.high && (r.freq < a.low || r.freq > a.high); };
+const outside = r => `Tuned outside the best range of this antenna, ${reach(r)}. Expect weak signals.`;
 const front = el('div', { id: 'front' }); // the controls of the selected radio
 function drawCards() {
   const sel = receiver.radio();
-  sync($('radio-cards'), state.radios, r => r.id, r => el('li', {}, el('button', { type: 'button', class: 'face', onclick: () => pick(r.id) }, el('span'), el('b'), el('span', { class: 'mode' }), el('span', { class: 'span' }), el('span', { class: 'job' }))), (n, r) => {
-    const face = n.firstChild, [no, name, m, span, j] = face.children, [words, bad] = doing(r), on = r.id === sel, k = number(r) + (running(r) ? band.colorOf(r) : '');
+  let opened; // the card that the controls moved to
+  sync($('radio-cards'), state.radios, r => r.id, r => el('li', {}, el('button', { type: 'button', class: 'face', onclick: () => pick(r.id) }, el('span'), el('b'), el('span', { class: 'mode' }), el('span', { class: 'span' }), el('span', { class: 'job' }), el('span', { class: 'ant' }))), (n, r) => {
+    const face = n.firstChild, [no, name, m, span, j, ant] = face.children, [words, bad] = doing(r), on = r.id === sel, k = number(r) + (running(r) ? band.colorOf(r) : '');
     n.className = `${r.health.state} ${on ? 'on' : ''}`; n.style.setProperty('--m', running(r) ? band.colorOf(r) : 'var(--faint)');
     face.setAttribute('aria-pressed', on);
     if (no.key !== k) { no.key = k; no.replaceChildren(badge(r)); }
     text(name, title(r)); text(m, job(r)); text(span, running(r) ? windowOf(r) : ''); text(j, words); j.classList.toggle('bad', !!bad);
-    if (on && front.parentElement !== n) n.append(front);
+    text(ant, r.antenna ? `${r.antenna}${reach(r) ? ` · ${reach(r)}` : ''}` : 'No antenna set'); ant.classList.toggle('bad', deaf(r)); ant.title = deaf(r) ? outside(r) : aerial(r)?.note || '';
+    if (on && front.parentElement !== n) { n.append(front); opened = n; }
   });
   drawFront();
+  if (opened) $('radio-cards').scrollTop += opened.getBoundingClientRect().top - $('radio-cards').getBoundingClientRect().top;
 }
 
 const gainNames = { lna: ['LNA', 'First amplifier. It sets the noise figure'], mixer: ['Mixer', 'Mixer gain'], vga: ['VGA', 'Baseband gain ahead of the converter'], amp: ['RF amp', '+11 dB in front of everything. Leave it off with an external LNA'], tuner: ['Tuner', 'Gain of the tuner chip'] };
@@ -228,6 +237,8 @@ function drawFront() {
       rows.push(el('label', { class: 'gain', title: tip }, el('span', {}, name), input, out));
     }
     box.replaceChildren(...[
+      el('label', { class: 'kv' }, el('span', {}, 'Antenna'), el('select', { id: 'fe-ant', onchange: async e => { const v = e.target.value; if (v === 'edit') { drawFront(); antennas(); } else await patch(now(), { antenna: v.slice(1) }).catch(() => {}); drawCards(); } })),
+      el('p', { class: 'note', id: 'fe-antsays' }),
       ...(tuner ? [
         el('div', { class: 'seg', id: 'fe-job', role: 'group', ariaLabel: 'What this radio does', 'data-term': 'lock' }, ...['Airband', 'ADS-B', 'Free'].map(k => el('button', { type: 'button', 'data-k': k, onclick: () => setJob(now(), k) }, k))),
         el('p', { class: 'note', id: 'fe-says' }),
@@ -240,6 +251,15 @@ function drawFront() {
       el('p', { class: 'row' }, el('button', { type: 'button', id: 'fe-power', onclick: () => { const c = now(); change(c, { enabled: !c.enabled }); } }), el('button', { type: 'button', onclick: () => setup(now()) }, 'Settings…'), el('button', { type: 'button', id: 'fe-release', onclick: () => api('DELETE', `/radios/${now().id}/reservation?who=${encodeURIComponent(now().reservation?.who || '')}`).catch(() => {}) }, 'Release'), el('button', { type: 'button', id: 'fe-gone', class: 'danger', onclick: () => remove(now()) }, 'Remove…'))]);
   }
   text($('fe-power'), r.enabled ? 'Turn off' : 'Turn on'); $('fe-release').hidden = !r.reservation; $('fe-gone').hidden = r.connected || running(r);
+  const pickAnt = $('fe-ant'), names = [...new Set([...state.antennas.map(a => a.name), r.antenna].filter(Boolean))], had = JSON.stringify([state.antennas, r.antenna]);
+  if (pickAnt.had !== had) {
+    pickAnt.had = had;
+    pickAnt.replaceChildren(el('option', { value: '=' }, 'Not set'), ...names.map(n => { const s = span(state.antennas.find(a => a.name === n)); return el('option', { value: '=' + n }, s ? `${n} (${s})` : n); }), el('hr'), el('option', { value: 'edit' }, 'Add or edit antennas…'));
+  }
+  if (document.activeElement !== pickAnt || pickAnt.value === 'edit') pickAnt.value = '=' + r.antenna;
+  const a = aerial(r);
+  text($('fe-antsays'), deaf(r) ? outside(r) : [!r.antenna ? '' : reach(r) ? `Best at ${reach(r)}.` : 'Best range not known.', a?.note].filter(Boolean).join(' '));
+  $('fe-antsays').classList.toggle('warn', deaf(r)); $('fe-antsays').hidden = !$('fe-antsays').textContent;
   if (!tuner) return;
   const j = job(r);
   for (const b of $('fe-job').children) { b.setAttribute('aria-pressed', b.dataset.k === j); b.disabled = !running(r) || !!r.reservation || b.dataset.k === 'ADS-B' && !reaches(r, 1090e6) || b.dataset.k === 'Airband' && !reaches(r, 125e6); }
@@ -262,7 +282,7 @@ function drawFront() {
   bar.className = `adcbar ${clips(r) ? 'hot' : lvl < -42 ? 'low' : ''}`;
   text(bar.nextSibling, running(r) ? `${lvl.toFixed(0)} dBFS` : '–');
   text($('fe-advice'), !running(r) ? stateWord(r) : clips(r) ? 'Clipping. Lower the gain.' : isAdsb(r) && h.clipping > .0005 ? 'Aircraft close by clip a little. That is normal here.' : lvl < -42 ? 'Low. There is room for more gain.' : h.gain_cut ? `Overload protection holds back ${h.gain_cut}% of the gain. The second number is what is in use now.` : h.broadcasts?.length ? `AM radio on ${h.broadcasts.map(b => Math.round(b.khz)).join(' and ')} kHz overloads the amplifier. ${h.broadcasts.some(b => b.removed) ? 'Its sound is taken out of the airband. ' : ''}A medium wave blocking filter before the amplifier cures it.` : '');
-  sync($('fe-health'), !running(r) ? [] : [['Measured rate', `${(h.actual_rate / 1e6).toFixed(3)} MS/s`], ['Missing samples', `${(h.missing * 100).toFixed(2)}%`], ['USB overruns', `${num(h.overruns || 0)} /s`], ['Clipping', `${(h.clipping * 100).toFixed(2)}%`], ['CPU', `${(h.load * 100).toFixed(0)}% of a core`], ['Clock error', `${r.ppm} ppm`], ['Restarts', String(h.restarts)], ...(r.antenna ? [['Antenna', r.antenna]] : [])], v => v[0], v => el('div', {}, el('dt', {}, v[0]), el('dd')), (n, v) => text(n.lastChild, v[1]));
+  sync($('fe-health'), !running(r) ? [] : [['Measured rate', `${(h.actual_rate / 1e6).toFixed(3)} MS/s`], ['Missing samples', `${(h.missing * 100).toFixed(2)}%`], ['USB overruns', `${num(h.overruns || 0)} /s`], ['Clipping', `${(h.clipping * 100).toFixed(2)}%`], ['CPU', `${(h.load * 100).toFixed(0)}% of a core`], ['Clock error', `${r.ppm} ppm`], ['Restarts', String(h.restarts)]], v => v[0], v => el('div', {}, el('dt', {}, v[0]), el('dd')), (n, v) => text(n.lastChild, v[1]));
 }
 
 // remove forgets a radio that is gone. Its card, its settings and its place
@@ -293,13 +313,34 @@ function dialog(heading, fields, save, extra) {
 function setup(r) {
   dialog(title(r), [
     field('Name', { name: 'label', value: r.label }),
-    field('Antenna', { name: 'antenna', value: r.antenna }, 'What it is connected to. For your information only.'),
     field('Clock error (ppm)', { name: 'ppm', value: r.ppm, type: 'number', step: '0.1' }, 'Positive if signals appear above their true frequency.'),
     field('rtl_tcp port', { name: 'tcp_port', value: r.tcp_port, type: 'number', min: 0, max: 65535 }, 'For GQRX, SDR++ and similar programs. 0 turns it off.'),
     el('div', { class: 'field' }, el('span', {}, 'Raw samples for other programs'), el('code', {}, `curl -sN '${location.origin}/api/iq?radio=${r.driver}&format=cs16'`)),
-  ], f => patch(r, { label: f.label, antenna: f.antenna, ppm: +f.ppm, tcp_port: +f.tcp_port }));
+  ], f => patch(r, { label: f.label, ppm: +f.ppm, tcp_port: +f.tcp_port }));
 }
 
+/* ---- antennas ---- */
+
+const saveAnt = async (name, a) => { state.antennas = await api(a ? 'PUT' : 'DELETE', `/antennas/${encodeURIComponent(name)}`, a); drawCards(); };
+// antennas lists what there is, with the radios on each.
+function antennas() {
+  const row = a => { const users = state.radios.filter(r => r.antenna === a.name); return el('button', { type: 'button', onclick: () => { d.close(); editAnt(a); } }, icon('edit'), el('b', {}, a.name), el('span', {}, span(a) || 'Range not known'), el('small', {}, [users.length ? users.map(title).join(', ') : 'No radio', a.note].filter(Boolean).join('. '))); };
+  const loose = [...new Set(state.radios.map(r => r.antenna))].filter(n => n && !state.antennas.some(a => a.name === n)).map(name => ({ name }));
+  const d = el('dialog', { class: 'which' }, el('h2', {}, 'Antennas'), el('p', {}, 'Choose one to change it. Several radios can share an antenna through a splitter.'), el('div', {}, ...[...state.antennas, ...loose].map(row)),
+    el('footer', {}, el('button', { type: 'button', onclick: () => { d.close(); editAnt(); } }, 'Add antenna…'), el('span', { class: 'gap' }), el('button', { type: 'button', class: 'primary', onclick: () => d.close() }, 'Done')));
+  d.onclose = () => d.remove();
+  document.body.append(d); d.showModal();
+}
+function editAnt(a) {
+  const f6 = v => v ? String(+(v / 1e6).toFixed(6)) : '', hz = v => v.trim() ? Math.round(parseFloat(v.replace(',', '.')) * 1e6) : undefined;
+  const d = dialog(a ? 'Edit antenna' : 'Add antenna', [
+    field('Name', { name: 'name', value: a?.name || '', required: true, maxLength: 80, placeholder: 'Discone, roof' }),
+    el('div', { class: 'two' }, field('Best from (MHz)', { name: 'low', value: f6(a?.low), inputMode: 'decimal', pattern: '[0-9]+([.,][0-9]+)?' }), field('to (MHz)', { name: 'high', value: f6(a?.high), inputMode: 'decimal', pattern: '[0-9]+([.,][0-9]+)?' })),
+    el('small', {}, 'From its data sheet. Leave both empty if you do not know.'),
+    field('Notes', { name: 'note', value: a?.note || '', maxLength: 400, placeholder: 'Filters, amplifier, place' }),
+  ], async f => { await saveAnt(a?.name || f.name.trim(), { name: f.name, low: hz(f.low), high: hz(f.high), note: f.note }); setTimeout(antennas); },
+  a && state.antennas.includes(a) ? el('button', { type: 'button', class: 'danger', onclick: async () => { if (!await ask(`Remove ${a.name}?`, 'Radios connected to it will show no antenna.', 'Remove')) return; await saveAnt(a.name); d.close(); antennas(); } }, 'Remove…') : null);
+}
 
 /* ---- channels ---- */
 
@@ -345,6 +386,9 @@ export function start() {
   $('vw-fold').onclick = () => fold(!folded); $('vw-none').lastChild.onclick = () => assign(stage);
   fold(folded);
   sound.start();
+  const load = async () => { try { state.antennas = await api('GET', '/antennas'); if (active) drawCards(); } catch { /* tried again when the connection is back */ } };
+  on('online', () => { if (state.online) load(); }); load();
+  on('antennas', () => { if (active) drawCards(); });
   on('radios status settings', () => { if (active) { if (!receiver.shown()) receiver.show(true); drawCards(); drawTabs(); } });
   // Remember where one was in each band.
   on('tuned', hz => { if (!active) return; const s = band.segmentAt(hz)[3]; if (s) store('last', { ...(store('last') || {}), [s]: hz }); drawTabs(); });

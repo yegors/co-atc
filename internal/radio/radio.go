@@ -28,7 +28,7 @@ type Config struct {
 	Gains   map[string]int `json:"gains"`
 	PPM     float64        `json:"ppm"` // clock error: positive if signals appear too high
 	Label   string         `json:"label"`
-	Antenna string         `json:"antenna"`  // what is connected; shown to users
+	Antenna string         `json:"antenna"`  // name of the Aerial it is connected to
 	TCPPort int            `json:"tcp_port"` // rtl_tcp compatible server, 0 = off
 	VFO     *VFO           `json:"vfo,omitempty"`
 	BiasTee bool           `json:"bias_tee"` // power on the antenna line, for an amplifier up there

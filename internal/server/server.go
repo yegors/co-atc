@@ -55,6 +55,32 @@ func New(app *core.App, web fs.FS, log *slog.Logger) http.Handler {
 		reply(w, rad.Status(), nil)
 	})
 	mux.HandleFunc("PATCH /api/radios/{id}", s.tune)
+	antennas := func(w http.ResponseWriter, err error) {
+		list, listErr := m.Aerials()
+		if err == nil {
+			err = listErr
+		}
+		if err == nil {
+			s.hub.publish("antennas", list)
+			s.hub.publish("radios", m.Radios())
+		}
+		reply(w, list, err)
+	}
+	mux.HandleFunc("GET /api/antennas", func(w http.ResponseWriter, r *http.Request) {
+		list, err := m.Aerials()
+		reply(w, list, err)
+	})
+	mux.HandleFunc("PUT /api/antennas/{name}", func(w http.ResponseWriter, r *http.Request) {
+		var a radio.Aerial
+		err := decode(r, &a)
+		if err == nil {
+			err = m.SaveAerial(r.PathValue("name"), a)
+		}
+		antennas(w, err)
+	})
+	mux.HandleFunc("DELETE /api/antennas/{name}", func(w http.ResponseWriter, r *http.Request) {
+		antennas(w, m.RemoveAerial(r.PathValue("name")))
+	})
 	mux.HandleFunc("DELETE /api/radios/{id}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, struct{}{}, s.app.RemoveRadio(r.PathValue("id")))
 	})

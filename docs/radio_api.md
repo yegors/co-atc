@@ -88,6 +88,7 @@ curl -X DELETE http://localhost:8000/api/radios/airspy/reservation -d '{"who":"w
 - On overload co-atc lowers the gain of any radio that is neither reserved nor receiving 1090 MHz (`health.gain_cut`, in percent).
 - `GET /api/radios` lists each radio's limits (`caps`), settings and health. `missing` above 0 means the USB bus is losing samples. `overruns` is the HackRF's own count, per second, of moments its buffer was full because USB was too slow; each costs 16 samples or more. `caps.alone_rate` is the highest rate that works while other devices share the USB bus.
 - `bias_tee`: true puts a direct voltage on the antenna connector, for an amplifier fed through its cable. **Ask the owner first**: it can harm equipment that shorts the line or cannot take it. It is off unless somebody turned it on, is remembered over a restart, and is off while the radio is off. A changed value under a reservation ends with it.
+- `antenna` is the name of one from `GET /api/antennas`: `{name, low, high, note}`, where `low` and `high` are the ends of its best range in hertz, left out if unknown. They were entered by hand, not measured. `PUT /api/antennas/{name}` with such an object adds or changes one; with another `name` inside it is renamed and its radios follow. `DELETE /api/antennas/{name}` removes it.
 - `DELETE /api/radios/{id}` forgets a radio with its settings, only while it is not plugged in (`connected` is false). It returns as a new one if it is plugged in again.
 - There is no transmit function.
 
@@ -194,6 +195,7 @@ Kept for 7 days.
 | `voices` | 10 times a second while anyone speaks: `id`, `loud`, `snr`, `offset`, `antennas`, `since` (when this speaker began), and as far as known `tx`, `role`, `from`, `from_name`, `how` as above |
 | `datalink` | an aircraft text was received |
 | `receivers`, `radios` | 4 times a second, once a second |
+| `antennas` | the list was changed |
 | `status`, `weather`, `area`, `settings` | on change; `status` every 2 s |
 
 `WS /api/radios/{id}/spectrum`: binary, little-endian, 20 per second. `float64` lowest and highest frequency shown, centre and rate of the radio; `uint32` n; n bins (up to 2048) of the part shown; 512 bins of the whole window. A bin is one byte: dBFS = value/2 - 140. Send `{"lo":118e6,"hi":119e6}` to zoom, zeros for everything. The finest bin is 500 Hz; for more, take `/api/iq` at a low rate.
