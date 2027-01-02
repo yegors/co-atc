@@ -38,6 +38,7 @@ type Config struct {
 	VFO     *VFO           `json:"vfo,omitempty"`
 	BiasTee bool           `json:"bias_tee"` // power on the antenna line, for an amplifier up there
 	Auto    bool           `json:"auto"`     // locked to the airband: co-atc chooses the frequency within it
+	Stay    bool           `json:"stay"`     // with Auto: it stays where it is, and the others are placed around it
 }
 
 // VFO is how a radio was last used for listening. Each radio remembers its
@@ -591,13 +592,14 @@ type Change struct {
 	VFO     *VFO           `json:"vfo"`
 	BiasTee *bool          `json:"bias_tee"`
 	Auto    *bool          `json:"auto"`
+	Stay    *bool          `json:"stay"`
 	Who     string         `json:"who"` // must match the reservation, if any
 }
 
 func (r *Radio) apply(c Change) (Config, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil || c.BiasTee != nil
+	touches := c.Enabled != nil || c.Freq != nil || c.Rate != nil || c.PPM != nil || c.Gains != nil || c.Auto != nil || c.Stay != nil || c.BiasTee != nil
 	if touches && r.hold.active() && r.hold.Who != c.Who {
 		return r.cfg, &ReservedError{r.hold}
 	}
@@ -618,6 +620,10 @@ func (r *Radio) apply(c Change) (Config, error) {
 	if c.Auto != nil {
 		next.Auto = *c.Auto
 	}
+	if c.Stay != nil {
+		next.Stay = *c.Stay
+	}
+	next.Stay = next.Stay && next.Auto // the others stay anyway
 	if c.BiasTee != nil {
 		if *c.BiasTee && len(r.caps.Rates) > 0 && !r.caps.BiasTee {
 			return r.cfg, errors.New("this radio cannot power an antenna")

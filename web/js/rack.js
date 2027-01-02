@@ -66,6 +66,7 @@ function update(n, r) {
   const btn = q('.pick'); btn.setAttribute('aria-pressed', on); btn.setAttribute('aria-label', `Select ${title(r)}`);
   text(q('.who b'), title(r)); text(q('.who small'), r.model || r.name);
   const kind = job(r), jb = q('.job'); if (jb.k !== kind) { jb.k = kind; jb.replaceChildren(...(kind === 'Airband' || kind === 'Reserved' ? [icon('lock')] : []), kind); }
+  if (kind === 'Airband') jb.dataset.tip = r.stay ? 'Locked to the airband, held on this frequency' : 'Locked to the airband, placed automatically'; else delete jb.dataset.tip;
   text(q('.at b'), r.freq ? mhz(r.freq) : '–'); text(q('.at small'), live ? windowOf(r).replace(' MHz', '') : 'MHz'); q('.at small').title = live ? `Receives ${windowOf(r)}. The outer ${Math.round(r.rate * (1 - r.caps.usable) / 2e5) / 10} MHz on each side is weaker.` : '';
   const does = q('.does'); text(does, words); does.classList.toggle('bad', !!bad); if (bad) does.dataset.tip = trouble(r).join(' ') || words; else delete does.dataset.tip;
   if (face.key !== key) {
@@ -86,7 +87,7 @@ function update(n, r) {
 /* ---- open ---- */
 
 const gainNames = { lna: ['LNA', 'First amplifier of the radio. It sets the noise figure'], mixer: ['Mixer', 'Mixer gain'], vga: ['VGA', 'Baseband gain ahead of the converter'], amp: ['RF amp', '+11 dB in front of everything. Leave it off with an external amplifier'], tuner: ['Tuner', 'Gain of the tuner chip'] };
-const jobs = { Airband: 'Placed automatically, together with the other airband radios, to cover the most channels', 'ADS-B': 'Receives aircraft on 1090 MHz', Free: 'Stays where you tune it' };
+const jobs = { Airband: 'Locked to the airband. Placed automatically, together with the other airband radios, to cover the most channels, unless Hold is on', 'ADS-B': 'Receives aircraft on 1090 MHz', Free: 'Stays where you tune it' };
 function setJob(r, k) {
   if (k === job(r)) return;
   if (k === 'Airband') change(r, { auto: true }).then(() => stand('airband'));
@@ -94,6 +95,9 @@ function setJob(r, k) {
   else if (isAdsb(r)) tuneFrom(r, 98.1e6);
   else change(r, { auto: false }, true);
 }
+// place puts the centre where somebody typed it. A radio held on the airband
+// remains locked as long as it still receives some of it.
+const place = (r, hz) => r.auto && r.stay && hz + r.rate / 2 > 118e6 && hz - r.rate / 2 < 137e6 ? change(r, { freq: Math.round(hz), auto: true, stay: true }) : tuneFrom(r, hz);
 async function tuneFrom(r, hz) { if (await change(r, { freq: Math.round(hz), auto: false })) { receiver.select(r.id); fits(); } }
 // power puts voltage on the antenna line, or takes it off.
 async function power(r, on) {
@@ -128,9 +132,11 @@ function inside(r0) {
   };
   // where it is
   const seg = el('div', { class: 'seg', role: 'group', ariaLabel: 'What this radio does', 'data-term': 'lock' }, ...Object.keys(jobs).map(k => el('button', { type: 'button', 'data-k': k, 'data-tip': jobs[k], onclick: () => setJob(now(), k) }, k)));
-  const center = el('input', { inputMode: 'decimal', ariaLabel: 'Centre frequency in MHz', onchange: () => { const v = parseFloat(center.value.replace(',', '.')); center.blur(); if (v > 0) tuneFrom(now(), v * 1e6).then(draw); else draw(); } });
+  const center = el('input', { inputMode: 'decimal', ariaLabel: 'Centre frequency in MHz', onchange: () => { const v = parseFloat(center.value.replace(',', '.')); center.blur(); if (v > 0) place(now(), v * 1e6).then(draw); else draw(); } });
   const rate = el('select', { title: caps.alone_rate ? `More than ${caps.alone_rate / 1e6} MS/s needs a USB bus of its own` : '', onchange: async () => { if (!await change(now(), { rate: +rate.value })) draw(); } }, ...(caps.rates || []).map(v => el('option', { value: v }, `${v / 1e6} MS/s`)));
   const bias = el('input', { type: 'checkbox', class: 'switch', onchange: () => power(now(), bias.checked) }), biasSays = el('output');
+  const stay = el('input', { type: 'checkbox', class: 'switch', onchange: () => change(now(), { stay: stay.checked }, true).then(draw) }), staySays = el('output');
+  const stayRow = el('label', { class: 'gain', title: 'On: this radio stays on its centre frequency, and the other airband radios are placed around it. Off: co-atc moves it to where it helps most' }, el('span', {}, 'Hold'), stay, staySays);
   // gain
   const gains = (caps.gains || []).map(g => {
     const [name, tip] = gainNames[g.name] || [g.name.toUpperCase(), ''], out = el('output'), toggles = g.max - g.min === g.step, unit = g.unit ? ' ' + g.unit : '';
@@ -160,7 +166,7 @@ function inside(r0) {
   const box = el('div', { class: 'inside' }, warn,
     sec('Signal path', 'wide path', el('div', { class: 'way' }, el('span', { class: 'from' }, icon('antenna'), ant), parts, add)),
     ...(tuner ? [
-      sec('Tuning', '', seg, row('Centre', center, el('small', {}, 'MHz')), row('Rate', rate), ...(caps.bias_tee ? [el('label', { class: 'gain', title: 'Voltage on the antenna connector (bias tee), for an amplifier fed through its cable' }, el('span', {}, 'Power'), bias, biasSays)] : [])),
+      sec('Tuning', '', seg, row('Centre', center, el('small', {}, 'MHz')), row('Rate', rate), stayRow, ...(caps.bias_tee ? [el('label', { class: 'gain', title: 'Voltage on the antenna connector (bias tee), for an amplifier fed through its cable' }, el('span', {}, 'Power'), bias, biasSays)] : [])),
       sec('Gain', '', ...gains.map(g => g.node), el('div', { class: 'gain', title: 'RMS level at the converter' }, el('span', {}, 'Level'), adcBar, adcSays)),
       sec('Health, last minute', 'wide', el('dl', { class: 'tiles' }, ...tiles))] : []),
     sec('Identity', 'wide three', el('label', { class: 'field' }, el('span', {}, 'Name'), name), el('label', { class: 'field', title: 'Clock error. Positive if signals appear above their true frequency' }, el('span', {}, 'Clock, ppm'), ppm), el('label', { class: 'field', title: 'For GQRX, SDR++ and similar programs. 0 turns it off' }, el('span', {}, 'rtl_tcp port'), port)),
@@ -187,7 +193,8 @@ function inside(r0) {
     if (!tuner) return;
     for (const b of seg.children) { b.setAttribute('aria-pressed', b.dataset.k === j); b.disabled = !on || !!r.reservation || b.dataset.k === 'ADS-B' && !reaches(r, 1090e6) || b.dataset.k === 'Airband' && !reaches(r, 125e6); }
     if (document.activeElement !== center) center.value = mhz(r.freq);
-    center.disabled = j !== 'Free';
+    center.disabled = j !== 'Free' && !(j === 'Airband' && r.stay);
+    stayRow.hidden = j !== 'Airband'; if (!stay.matches(':active')) stay.checked = r.stay; text(staySays, r.stay ? 'on' : 'off');
     if (document.activeElement !== rate) rate.value = r.rate;
     rate.disabled = !!r.reservation;
     if (!document.querySelector('dialog[open]')) bias.checked = r.bias_tee;

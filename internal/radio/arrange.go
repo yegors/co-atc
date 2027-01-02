@@ -332,8 +332,8 @@ func (m *Manager) arrange() {
 		if s.Reservation != nil && s.Auto {
 			continue // its frequency is somebody else's business
 		}
-		slots = append(slots, slot{id: r.ID, center: float64(s.Freq), reach: float64(s.Rate) / 2 * s.Caps.Usable, fixed: !s.Auto, lo: float64(s.Caps.MinFreq), hi: float64(s.Caps.MaxFreq)})
-		if s.Auto {
+		slots = append(slots, slot{id: r.ID, center: float64(s.Freq), reach: float64(s.Rate) / 2 * s.Caps.Usable, fixed: !s.Auto || s.Stay, lo: float64(s.Caps.MinFreq), hi: float64(s.Caps.MaxFreq)})
+		if s.Auto && !s.Stay {
 			auto[r.ID] = r
 		}
 	}
@@ -394,7 +394,7 @@ func (m *Manager) arrange() {
 		}
 		r := auto[s.id]
 		r.mu.Lock()
-		if !r.hold.active() && r.cfg.Auto {
+		if !r.hold.active() && r.cfg.Auto && !r.cfg.Stay {
 			c := r.cfg
 			c.Freq = uint64(s.center)
 			if err := r.adopt(c); err != nil {
