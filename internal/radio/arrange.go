@@ -1,6 +1,8 @@
 package radio
 
 import (
+	"encoding/binary"
+	"hash/fnv"
 	"math"
 	"slices"
 	"time"
@@ -31,6 +33,7 @@ const (
 	edge    = 60e3             // keep signals this far inside the window
 	step    = 50e3             // centres are round numbers
 	spur    = 40e3             // receivers have a false signal in the middle
+	heard   = 30               // being heard at all counts so much more than being heard better
 	loyalty = 3                // a radio moves only if it is worth it
 	perDB   = 0.7              // what a decibel is worth; a voice is worth 10
 	curious = 0.8              // for a chance to compare radios
@@ -60,7 +63,7 @@ func worth(slots []slot, wants []Want) float64 {
 		if n == 0 {
 			continue
 		}
-		total += w.Value
+		total += heard * w.Value
 		if w.Voice {
 			total += perDB * 10 * math.Log10(power)
 			if n > 1 && w.New {
@@ -133,6 +136,41 @@ func arrange(slots []slot, wants []Want) []slot {
 	return best
 }
 
+// situation is a fingerprint of all that decides where the radios belong.
+func situation(slots []slot, wants []Want) uint64 {
+	h := fnv.New64a()
+	var b [8]byte
+	add := func(v float64) {
+		binary.LittleEndian.PutUint64(b[:], math.Float64bits(v))
+		h.Write(b[:])
+	}
+	flag := func(v bool) {
+		if v {
+			add(1)
+		} else {
+			add(0)
+		}
+	}
+	for _, s := range slots {
+		h.Write([]byte(s.id))
+		add(s.center)
+		add(s.reach)
+		flag(s.fixed)
+	}
+	for _, w := range wants {
+		add(w.Freq)
+		add(w.Width)
+		add(w.Value)
+		flag(w.Voice)
+		flag(w.New)
+		h.Write([]byte(w.Radio))
+		for _, s := range slots {
+			add(math.Round(w.Ears[s.id] * 10))
+		}
+	}
+	return h.Sum64()
+}
+
 // arrange moves radios that are locked to the airband to where they are most
 // useful. Unlocked ones stay where somebody put them, and count.
 // It runs once a second.
@@ -201,6 +239,12 @@ func (m *Manager) arrange() {
 	if team != m.team { // a radio came or went, so everything is open again
 		m.team, m.movedAt = team, time.Time{}
 	}
+	// Trying every window is a lot of work, and mostly nothing has changed.
+	now := situation(slots, wants)
+	if now == m.settled {
+		m.moveKey = ""
+		return
+	}
 	next := arrange(slots, wants)
 	moves := worth(next, wants) - worth(slots, wants)
 	key := ""
@@ -212,14 +256,14 @@ func (m *Manager) arrange() {
 		}
 	}
 	if key == "" {
-		m.moveKey = ""
+		m.moveKey, m.settled = "", now
 		return
 	}
 	if key != m.moveKey {
 		m.moveKey, m.moveAge = key, 0
 	}
 	m.moveAge++
-	urgent := moves >= 9 // something wanted cannot be heard at all
+	urgent := moves >= 9*heard // something wanted cannot be heard at all
 	if !urgent && time.Since(m.movedAt) < dwell {
 		return
 	}

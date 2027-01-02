@@ -43,6 +43,7 @@ type Manager struct {
 	Wants   func() []Want
 	ears    ears
 	moveKey string // the move being considered
+	settled uint64 // the situation in which no radio had to move
 	moveAge int    // seconds
 	movedAt time.Time
 	team    string // the radios that may be moved

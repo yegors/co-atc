@@ -166,11 +166,34 @@ func (d *airspy) Stream(ctx context.Context, fn func([]complex64, int, time.Time
 	const size = 6144 * 24 // whole number of packed groups and USB packets
 	samples := make([]float32, size/12*8)
 	conv := newRealToIQ()
+	// Converting takes a third of the time of everything that follows. A stage
+	// of its own lets one radio use two processor cores. When fn falls behind,
+	// this stage waits, and the queue in pump fills up as usual.
+	type block struct {
+		iq   []complex64
+		lost int
+		at   time.Time
+	}
+	const spare = 3
+	free, full, done := make(chan []complex64, spare), make(chan block, spare), make(chan struct{})
+	for range spare {
+		free <- make([]complex64, size/12*4)
+	}
+	go func() {
+		defer close(done)
+		for b := range full {
+			fn(b.iq, b.lost, b.at)
+			free <- b.iq[:cap(b.iq)]
+		}
+	}()
 	// 8 real samples occupy 12 bytes and become 4 complex ones: 3 bytes each.
-	return pump(ctx, d.h, size, 12, 3, func(raw []byte, lost int, at time.Time) {
+	err := pump(ctx, d.h, size, 12, 3, func(raw []byte, lost int, at time.Time) {
 		n := unpack12(samples, raw)
-		fn(conv.process(samples[:n]), lost, at)
+		full <- block{conv.process(<-free, samples[:n]), lost, at}
 	})
+	close(full)
+	<-done
+	return err
 }
 
 func (d *airspy) Close() error {
@@ -214,15 +237,14 @@ func f12(v uint64) float32 { return float32(int32(v&0xfff)-2048) * (1.0 / 2048) 
 // odd ones to Q. A half-band low-pass then reduces to a plain delay on one
 // branch and a short symmetric FIR on the other.
 type realToIQ struct {
-	taps      []float32 // one half of the symmetric odd-branch filter
-	even, odd []float32 // sample history followed by new data
-	out       []complex64
+	taps      [16]float32 // one half of the symmetric odd-branch filter
+	even, odd []float32   // sample history followed by new data
 	negative  bool
 }
 
 func newRealToIQ() *realToIQ {
 	const half = 16 // 63-tap half-band filter
-	r := &realToIQ{taps: make([]float32, half)}
+	r := &realToIQ{}
 	sum := 0.0
 	w := make([]float64, half)
 	for k := range w {
@@ -240,39 +262,40 @@ func newRealToIQ() *realToIQ {
 	return r
 }
 
-func (r *realToIQ) process(x []float32) []complex64 {
-	half := len(r.taps)
-	hist := 2 * half
+// process fills dst, which must hold half as many samples as x, and returns it.
+func (r *realToIQ) process(dst []complex64, x []float32) []complex64 {
+	const half = len(r.taps)
+	const hist = 2 * half
 	n := len(x) / 2
-	if cap(r.out) < n {
-		r.out = make([]complex64, n)
-		r.even = append(make([]float32, 0, hist+n), r.even...)
-		r.odd = append(make([]float32, 0, hist+n), r.odd...)
+	if cap(r.even) < hist+n {
+		r.even = append(make([]float32, 0, hist+n), r.even[:hist]...)
+		r.odd = append(make([]float32, 0, hist+n), r.odd[:hist]...)
 	}
-	even, odd := r.even[:hist], r.odd[:hist]
+	even, odd := r.even[:hist+n], r.odd[:hist+n]
 	sign := float32(1)
 	if r.negative {
 		sign = -1
 	}
-	for i := 0; i < n; i++ {
-		even = append(even, sign*x[2*i])
-		odd = append(odd, sign*x[2*i+1])
+	e, o := even[hist:], odd[hist:]
+	for i := range e {
+		e[i], o[i] = sign*x[2*i], sign*x[2*i+1]
 		sign = -sign
 	}
 	r.negative = sign < 0
-	out := r.out[:n]
+	out := dst[:n]
+	t := &r.taps
 	for i := range out {
 		// Centre of the FIR lies between odd[c-1] and odd[c], which is the
-		// instant of even sample c.
-		c := i + half
-		var q float32
-		w := odd[c-half : c+half : c+half]
-		for k, t := range r.taps {
-			q += t * (w[half-1-k] + w[half+k])
-		}
-		out[i] = complex(even[c], q)
+		// instant of even sample c. Written out, it runs more than twice as
+		// fast as a loop over the taps.
+		w := (*[hist]float32)(odd[i:])
+		a := t[0]*(w[15]+w[16]) + t[1]*(w[14]+w[17]) + t[2]*(w[13]+w[18]) + t[3]*(w[12]+w[19])
+		b := t[4]*(w[11]+w[20]) + t[5]*(w[10]+w[21]) + t[6]*(w[9]+w[22]) + t[7]*(w[8]+w[23])
+		c := t[8]*(w[7]+w[24]) + t[9]*(w[6]+w[25]) + t[10]*(w[5]+w[26]) + t[11]*(w[4]+w[27])
+		d := t[12]*(w[3]+w[28]) + t[13]*(w[2]+w[29]) + t[14]*(w[1]+w[30]) + t[15]*(w[0]+w[31])
+		out[i] = complex(even[i+half], a+b+c+d)
 	}
-	copy(r.even[:hist], even[n:])
-	copy(r.odd[:hist], odd[n:])
+	copy(even[:hist], even[n:])
+	copy(odd[:hist], odd[n:])
 	return out
 }

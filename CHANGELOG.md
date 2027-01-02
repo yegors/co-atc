@@ -8,7 +8,7 @@ A complete rewrite. co-atc now runs the radios itself and needs no other program
 
 ### Added
 
-- Own drivers for RTL-SDR (including Blog V4), HackRF One and Airspy R2, shared by the interface and any number of programs.
+- Own drivers for RTL-SDR (including Blog V4), HackRF One, Airspy R2 and Airspy Mini, shared by the interface and any number of programs.
 - Own decoders: ADS-B and Mode S, AM, FM, SSB and CW voice, VDL mode 2 and ACARS with their meaning, RDS, VOR and ILS.
 - All airband channels at once, with a timeline, transmitters told apart, automatic placing of radios, and several antennas added up in phase.
 - New interface: radar scope with arrival sequence, instruments, conflict warnings, replay, charts and weather layers; receiver with spectrum and waterfall; views for airband, data link and ADS-B. Works on phones.
